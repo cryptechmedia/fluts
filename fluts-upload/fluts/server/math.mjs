@@ -80,3 +80,18 @@ export function mintInfo(account, nowSec = Date.now() / 1000) {
   }
   return { decimals: info.decimals, multiplier };
 }
+
+/**
+ * Market size per token: CoinGecko's circulating market cap for the token (circulating supply x price).
+ * Issuers mint large supplies that sit unsold in their own wallets, so total supply x price badly overstates size.
+ * CoinGecko gives one market cap per token across all chains, so where a token trades on several chains
+ * it is split in proportion to each chain's pool liquidity. Tokens with no market cap get no size.
+ */
+export function allocateSize(tokens, marketCaps) {
+  const liquidity = new Map();
+  for (const t of tokens) if (!t.idle && t.liquidity > 0) liquidity.set(t.id, (liquidity.get(t.id) ?? 0) + t.liquidity);
+  return tokens.map((t) => {
+    const cap = marketCaps.get(t.id), total = liquidity.get(t.id);
+    return { ...t, size: cap > 0 && total > 0 && !t.idle && t.liquidity > 0 ? (cap * t.liquidity) / total : null };
+  });
+}

@@ -1,5 +1,5 @@
 import { getJson, throttle, cache } from './http.mjs';
-import { mintInfo, premium, hasMarket, isUsMarketOpen } from './math.mjs';
+import { mintInfo, premium, hasMarket, isUsMarketOpen, allocateSize } from './math.mjs';
 import { sectorOf } from './sectors.mjs';
 import { CHAINS, chainOfPlatform, chainById, tokenKey } from './chains.mjs';
 
@@ -153,13 +153,7 @@ export function createLive(env, gaps = {}) {
     const tickers = [...new Set(base.filter(live).map((t) => t.underlying))];
     await references(tickers);
     const failed = tickers.filter((t) => refs.get(t)?.failed && !refs.get(t).price).length;
-    // One or two tickers with no quote (a pre-IPO name like SPACEX) is normal. Only speak up when many fail.
-    if (failed >= 5) {
-      const names = tickers.filter((t) => refs.get(t)?.failed && !refs.get(t).price);
-      warnings.push(`No share price for ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}. Finnhub had no quote for ${failed === 1 ? 'it' : 'them'} (an unsupported ticker, or its free limit was reached), so ${failed === 1 ? 'it shows' : 'they show'} no premium.`);
-    }
-
-    const tokens = base.map((t) => {
+    const priced = base.map((t) => {
       const o = onchain.get(t.mint);
       const solanaPrice = Number(o?.price_usd) || null;
       const m = mintMap.get(t.mint);
@@ -174,7 +168,6 @@ export function createLive(env, gaps = {}) {
         // Outside Solana there is no scaled-amount setting to read, so one token counts as one share.
         multiplier: t.chain === 'solana' ? m?.multiplier ?? null : 1,
         decimals: t.chain === 'solana' ? m?.decimals ?? null : Number(o?.decimals) || 18,
-        size: Number(o?.fdv_usd) || null,
         idle,
         ref: ref?.price ?? null,
         refAsOf: ref?.asOf ?? null,
@@ -184,6 +177,7 @@ export function createLive(env, gaps = {}) {
       // A price with no real trading behind it is not one anybody can get.
       return { ...row, premium: (m || t.chain !== 'solana') && !idle ? premium(row) : null };
     });
+    const tokens = allocateSize(priced, new Map([...coins].map(([id, c]) => [id, Number(c.market_cap) || 0])));
     return {
       mode: 'live', tokens, warnings,
       pending: tickers.filter((t) => !refs.has(t)).length,
