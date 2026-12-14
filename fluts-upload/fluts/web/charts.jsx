@@ -3,7 +3,8 @@ import { useRef } from 'react';
 // Charts are plain SVG with every colour written out, so "Download" can turn
 // exactly what is on screen into a PNG without needing the page's stylesheet.
 const INK = { bg: '#0b0b0b', text: '#ececec', muted: '#9a9a9a', grid: '#2b2b2b', accent: '#2fbf7a' };
-export const SERIES_COLORS = ['#5aa9ff', '#ffb454', '#b48bff', '#2ed3c6', '#ff8fb0', '#c9d36a', '#8fa3ff', '#ff9d6e'];
+export const SERIES_COLORS = ['#5aa9ff', '#ffb454', '#b48bff', '#2ed3c6', '#ff8fb0', '#c9d36a', '#e56bd8', '#e8e8e8', '#f2e04a', '#c08457', '#ff6b6b', '#6c63ff']; // 12 distinct colours; further lines repeat them dashed
+const dashOf = (i) => (i >= 12 ? '6 3' : undefined);
 const dollars = (n) => (n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(0)}K` : `$${Math.round(n)}`);
 const FONT = 'Segoe UI, Roboto, Arial, sans-serif';
 const W = 600;
@@ -163,7 +164,7 @@ export function LineChart({ name, title, subtitle, series, unit = '%', zeroLine 
     <Frame name={name} height={height}>
       <Head title={title} subtitle={subtitle} />
       {series.map((s, i) => (
-        <g key={s.name}><rect x={slots[i][0]} y={legendY + slots[i][1] * 18 - 8} width="14" height="4" rx="2" fill={s.color} />
+        <g key={s.name}><rect x={slots[i][0]} y={legendY + slots[i][1] * 18 - 8} width="14" height="4" rx="2" fill={s.color} opacity={i >= 12 ? 0.6 : 1} />
           <text x={slots[i][0] + 20} y={legendY + slots[i][1] * 18} fill={INK.text} fontFamily={FONT} fontSize="12">{s.name}</text></g>
       ))}
       {ticks.map((v) => <g key={v}>
@@ -171,7 +172,7 @@ export function LineChart({ name, title, subtitle, series, unit = '%', zeroLine 
         <text x={left - 6} y={y(v) + 4} textAnchor="end" fill={INK.muted} fontFamily={FONT} fontSize="11">{fmt(v)}</text>
       </g>)}
       {zeroLine && <line x1={left} x2={right} y1={y(0)} y2={y(0)} stroke="#cfcfcf" strokeDasharray="4 4" />}
-      {series.map((s) => <polyline key={s.name} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round"
+      {series.map((s) => <polyline key={s.name} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeDasharray={dashOf(series.indexOf(s))}
         points={s.points.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} />)}
       <text x={left} y={bottom + 18} fill={INK.muted} fontFamily={FONT} fontSize="11">{date(t0)}</text>
       <text x={right} y={bottom + 18} textAnchor="end" fill={INK.muted} fontFamily={FONT} fontSize="11">{date(t1)}</text>

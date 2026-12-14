@@ -92,7 +92,7 @@ export function venueGaps(tokens, limit = 10) {
     .slice(0, limit);
 }
 
-/** Value sitting onchain (token supply x price), summed by issuer, chain or stock. Biggest first. */
+/** Circulating market cap of tokens (see allocateSize), summed by issuer, chain or stock. Biggest first. */
 export function sizeBy(tokens, key) {
   const map = new Map();
   for (const t of tokens) if (t.size > 0) map.set(t[key], (map.get(t[key]) ?? 0) + t.size);
@@ -142,7 +142,7 @@ export function quickAnswer(question, tokens, efficiency) {
     const rows = sizeBy(tokens, key).slice(0, 10);
     if (!rows.length) return { text: 'No size figures are loaded yet.' };
     const total = rows.reduce((s, r) => s + r.usd, 0);
-    return { text: `${rows[0].name} holds the most: ${money$(rows[0].usd)}, or ${Math.round((rows[0].usd / total) * 100)}% of the ${money$(total)} shown. Size is token supply times price.`,
+    return { text: `${rows[0].name} holds the most: ${money$(rows[0].usd)}, or ${Math.round((rows[0].usd / total) * 100)}% of the ${money$(total)} shown. Size is circulating market cap from CoinGecko.`,
       chart: { title: `Tokenized stock onchain, by ${label}`, unit: '$', bars: rows.map((r) => ({ label: r.name, value: r.usd })) } };
   };
   if (question === QUICK_QUESTIONS[0]) return bySize('issuer', 'issuer');

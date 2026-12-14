@@ -147,3 +147,5 @@ main.welcome .link { justify-self:start; padding:0; }
 .chartgrid .chartcard { max-width:none; margin-top:14px; }
 
 .chartgrid > .chartcard:only-child { max-width:720px; }
+
+.map.short .dl { display:none; }

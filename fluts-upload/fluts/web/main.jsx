@@ -281,7 +281,7 @@ function AskAI({ tokens, asOf }) {
         <dl>
           <dt>Premium or discount</dt><dd>How far the token trades above or below the real share price.</dd>
           <dt>All-in cost</dt><dd>The premium or discount plus slippage and fees for your order size.</dd>
-          <dt>Market size</dt><dd>Token supply times price: the value of a stock’s tokens sitting onchain.</dd>
+          <dt>Market size</dt><dd>Circulating supply times price, from CoinGecko: the value of a stock’s tokens actually out in the market.</dd>
           <dt>Opening miss</dt><dd>How far a token’s price, in the last hour before the US market opened, was from the share’s real opening price. Smaller is better.</dd>
           <dt>Premium swing</dt><dd>How much the premium has moved across saved readings.</dd>
           <dt>Liquidity</dt><dd>Money sitting in the token’s trading pools. More of it means a large order moves the price less.</dd>
@@ -378,7 +378,7 @@ function Market({ tokens, asOf, coverage, demo }) {
   return (
     <>
       <section className="stats">
-        <Stat label="Tokenized stock onchain" value={money$(t.size)} note="supply × price" />
+        <Stat label="Tokenized stock onchain" value={money$(t.size)} note="circulating, CoinGecko" />
         <Stat label="24h trading volume" value={money$(t.volume)} />
         <Stat label="Pool liquidity" value={money$(t.liquidity)} />
         <Stat label="Onchain premium index" value={index.pct == null ? '—' : pct(index.pct)} note={`${index.tokens} tokens, volume-weighted`} />
@@ -386,10 +386,10 @@ function Market({ tokens, asOf, coverage, demo }) {
       <p className="muted">{t.stocks} stocks, {t.tokens} trading tokens, {t.issuers} issuers, {t.chains} chains. The premium index is a gauge of how far tokens sit from the real share on average, not a price index.</p>
       <div className="chartgrid">
       {chains.length > 0 && <BarChart name="fluts-size-by-chain" unit="$" title="Tokenized stock onchain, by chain" bars={chains.map((r) => ({ label: r.name, value: r.usd }))}
-        subtitle={`Market size: token supply times price.${share(chains)}`}
+        subtitle={`Circulating market cap, split by pool liquidity where a token trades on several chains.${share(chains)}`}
         footer={FOOT(asOf, `${chains.length} chains, ${tokens.filter((x) => x.size > 0).length} tokens. CoinGecko onchain.${suffix}`)} />}
       {issuers.length > 0 && <BarChart name="fluts-size-by-issuer" unit="$" title="Tokenized stock onchain, by issuer" bars={issuers.map((r) => ({ label: r.name, value: r.usd }))}
-        subtitle={`Same measure, split by who issued the token.${share(issuers)}`}
+        subtitle={`Circulating market cap, split by who issued the token.${share(issuers)}`}
         footer={FOOT(asOf, `${issuers.length} issuers shown. CoinGecko onchain.${suffix}`)} />}
       {stocks.length > 0 && <BarChart name="fluts-size-by-stock" unit="$" title="Biggest stocks onchain" bars={stocks.map((r) => ({ label: r.name, value: r.usd }))}
         subtitle="Token value summed across every issuer and chain."
@@ -451,7 +451,7 @@ function Compare({ tokens, asOf, demo, onPick }) {
         xFormat={(h) => (h === 0 ? 'Fri 4pm NY' : 'Mon open')}
         subtitle="Average token premium to Friday’s closing share price, from Friday 4pm to Monday’s open, by issuer."
         series={res.weekend.map((w, i) => ({ name: w.issuer, color: SERIES_COLORS[i % SERIES_COLORS.length], points: w.points }))}
-        footer={FOOT(asOf, `${res.weekend.reduce((n, w) => n + w.n, 0)} readings over ${Math.max(...res.weekend.map((w) => w.weekends))} weekends, ${window}. Closes: Twelve Data.${suffix}`)} />}
+        footer={FOOT(asOf, `$${res.weekend.reduce((n, w) => n + w.n, 0)} readings over about 13 weekends, ${window}. Closes: Twelve Data.${suffix}`)} />}
       </div>
       {done && !ok(res.issuers).length && <p className="muted">No issuer has the 20 readings needed for a fair comparison yet.</p>}
     </>
@@ -508,7 +508,7 @@ function SiteFooter({ asOf, demo }) {
   return (
     <footer className="site">
       <p className="tag"><img src="/logo.png" alt="" width="20" height="20" /><b>Fluts</b></p>
-      <p className="blurb">Evidence, not hype. Where tokenized stocks trade against the real share price, on every chain and issuer, from onchain data.</p>
+      <p className="blurb">Where tokenized stocks trade against the real share price, across chains and issuers.</p>
       <nav aria-label="Footer">
         <a href="#/market">Market size</a><a href="#/compare">Compare issuers</a>
         <a href="#/ask">Ask BUT</a><a href="#/screener">Screener</a>
@@ -590,8 +590,7 @@ function App() {
       <nav>{PAGES.map(([path, label]) => <a key={path} href={`#/${path}`} aria-current={(page || '') === path ? 'page' : undefined}>{label}</a>)}</nav>
       {INTRO[page || ''] && <p className="intro">{INTRO[page || '']}</p>}
       {page === 'stock' && <p className="intro">What it costs to buy {ticker} from each issuer, and whether today’s price gap is normal.</p>}
-      {['', 'screener', 'compare'].includes(page || '') && <Coverage tokens={data.tokens} coverage={data.coverage} />}
-      {demo && <p className="banner">Sample data. Every price and premium on this screen is made up. Add API keys in <code>.env</code> for live data.</p>}
+            {demo && <p className="banner">Sample data. Every price and premium on this screen is made up. Add API keys in <code>.env</code> for live data.</p>}
       {[...data.warnings, error].filter(Boolean).map((w) => <p className="warn" key={w}>{w}</p>)}
 
       {data.pending > 0 && <p className="muted">Still loading share prices for {data.pending} stocks. They appear as they arrive.</p>}
@@ -646,7 +645,7 @@ function App() {
                 <td>{t.size ? money$(t.size) : '—'}</td><td>{money$(t.liquidity)}</td><td>{money$(t.volume)}</td></tr>
             ))}</tbody>
           </table></div>
-          <p className="muted small">Market size is token supply times price on that chain. Price is the token’s, not the share’s.</p>
+          <p className="muted small">Market size is CoinGecko’s circulating market cap, split by pool liquidity where a token trades on several chains. Price is the token’s, not the share’s.</p>
         </section>
         <Calculator underlying={ticker} underlyings={underlyings} onPick={openStock} marketOpen={data.marketOpen} demo={demo} />
         <History underlying={ticker} />
