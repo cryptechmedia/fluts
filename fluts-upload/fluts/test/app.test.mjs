@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { parseAnswer, ask } from '../server/ask.mjs';
 import { subscribe } from '../server/subscribe.mjs';
 import { tokenKey } from '../server/chains.mjs';
+import { allocateSize } from '../server/math.mjs';
 import { pathToFileURL } from 'node:url';
 
 test('premium sign and share multiplier', () => {
@@ -292,4 +293,13 @@ test('weekend profile follows a token from Friday close to Monday', () => {
 test('tokens on other chains keep a chain-prefixed key', () => {
   assert.equal(tokenKey('solana', 'AbC'), 'AbC');
   assert.equal(tokenKey('base', '0xABC'), 'base:0xabc');
+});
+
+test('market size uses circulating market cap, split by liquidity across chains', () => {
+  const tokens = [
+    { id: 'a', liquidity: 300, idle: false }, { id: 'a', liquidity: 100, idle: false },
+    { id: 'b', liquidity: 50, idle: true }, { id: 'c', liquidity: 10, idle: false }
+  ];
+  const out = allocateSize(tokens, new Map([['a', 1000], ['b', 500]]));
+  assert.deepEqual(out.map((t) => t.size), [750, 250, null, null]);
 });
