@@ -1,0 +1,14 @@
+{
+  "name": "fluts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.9" },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && node --env-file-if-exists=.env server/index.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": { "react": "19.2.8", "react-dom": "19.2.8" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}
