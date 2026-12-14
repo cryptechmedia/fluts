@@ -136,7 +136,7 @@ export function createLive(env, gaps = {}) {
     const tickers = [...new Set(base.filter(live).map((t) => t.underlying))];
     await references(tickers);
     const failed = tickers.filter((t) => refs.get(t)?.failed && !refs.get(t).price).length;
-    if (failed) {
+    if (failed >= 5) {
       const names = tickers.filter((t) => refs.get(t)?.failed && !refs.get(t).price);
       warnings.push(`No share price for ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}. Finnhub had no quote for ${failed === 1 ? 'it' : 'them'} (an unsupported ticker, or its free limit was reached), so ${failed === 1 ? 'it shows' : 'they show'} no premium.`);
     }
