@@ -3,7 +3,8 @@ import { useRef } from 'react';
 // Charts are plain SVG with every colour written out, so "Download" can turn
 // exactly what is on screen into a PNG without needing the page's stylesheet.
 const INK = { bg: '#0b0b0b', text: '#ececec', muted: '#9a9a9a', grid: '#2b2b2b', accent: '#2fbf7a' };
-export const SERIES_COLORS = ['#5aa9ff', '#ffb454', '#b48bff', '#2ed3c6', '#ff8fb0'];
+export const SERIES_COLORS = ['#5aa9ff', '#ffb454', '#b48bff', '#2ed3c6', '#ff8fb0', '#c9d36a', '#8fa3ff', '#ff9d6e'];
+const dollars = (n) => (n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(0)}K` : `$${Math.round(n)}`);
 const FONT = 'Segoe UI, Roboto, Arial, sans-serif';
 const W = 600;
 
@@ -30,6 +31,8 @@ function save(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+const SQUARE = 1080; // downloads are 1:1, 1080 x 1080 pixels
+
 export function downloadSvg(svg, name) {
   const [, , w, h] = svg.getAttribute('viewBox').split(' ').map(Number);
   const clone = svg.cloneNode(true);
@@ -39,37 +42,39 @@ export function downloadSvg(svg, name) {
   const img = new Image();
   img.onload = () => {
     const canvas = document.createElement('canvas');
-    canvas.width = w * 2; canvas.height = h * 2;
+    canvas.width = SQUARE; canvas.height = SQUARE;
     const g = canvas.getContext('2d');
-    g.scale(2, 2);
-    g.drawImage(img, 0, 0, w, h);
+    g.fillStyle = INK.bg; g.fillRect(0, 0, SQUARE, SQUARE);
+    const scale = Math.min(SQUARE / w, SQUARE / h);
+    g.drawImage(img, (SQUARE - w * scale) / 2, (SQUARE - h * scale) / 2, w * scale, h * scale);
     canvas.toBlob((b) => save(b, name));
   };
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(clone));
 }
 
-/** Draws the heat map tiles onto a canvas and saves it, with a title and source line. */
-export function exportMap(tiles, box, { name, title, footer, colour, label }) {
-  const head = 64, foot = 44, scale = 2;
+/** Draws the heat map as a 1080 x 1080 image. `layout(w, h)` returns tiles for the square tile area. */
+export function exportMap(layout, { name, title, footer, colour, label }) {
+  const side = SQUARE, head = 96, foot = 84, area = side - head - foot;
+  const tiles = layout(side, area);
   const canvas = document.createElement('canvas');
-  canvas.width = box.w * scale; canvas.height = (box.h + head + foot) * scale;
+  canvas.width = side; canvas.height = side;
   const g = canvas.getContext('2d');
-  g.scale(scale, scale);
-  g.fillStyle = INK.bg; g.fillRect(0, 0, box.w, box.h + head + foot);
-  g.fillStyle = INK.text; g.font = `700 20px ${FONT}`; g.fillText(title, 12, 30);
-  g.fillStyle = INK.muted; g.font = `13px ${FONT}`; g.fillText(footer.head, 12, 50);
+  g.fillStyle = INK.bg; g.fillRect(0, 0, side, side);
+  g.fillStyle = INK.text; g.font = `700 36px ${FONT}`; g.fillText(title, 24, 50);
+  g.fillStyle = INK.muted; g.font = `22px ${FONT}`; g.fillText(footer.head, 24, 82);
   g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const { t, x, y, w, h } of tiles) {
-    g.fillStyle = colour(t); g.beginPath(); g.roundRect(x + 1.5, head + y + 1.5, Math.max(w - 3, 1), Math.max(h - 3, 1), 12); g.fill();
-    if (w > 44 && h > 28) {
-      const size = Math.max(11, Math.min(w / 6, h / 3.5, 28));
+    g.fillStyle = colour(t); g.beginPath(); g.roundRect(x + 2, head + y + 2, Math.max(w - 4, 1), Math.max(h - 4, 1), 18); g.fill();
+    if (w > 70 && h > 46) {
+      const size = Math.max(16, Math.min(w / 6, h / 3.5, 44));
       g.fillStyle = '#fff'; g.font = `700 ${size}px ${FONT}`; g.fillText(t.symbol, x + w / 2, head + y + h / 2 - size * 0.4);
-      g.font = `${Math.max(10, size * 0.55)}px ${FONT}`; g.fillText(label(t), x + w / 2, head + y + h / 2 + size * 0.6);
+      g.font = `${Math.max(13, size * 0.55)}px ${FONT}`; g.fillText(label(t), x + w / 2, head + y + h / 2 + size * 0.6);
     }
   }
-  g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = INK.muted; g.font = `12px ${FONT}`;
-  g.fillText(footer.tail, 12, box.h + head + 28);
-  g.textAlign = 'right'; g.fillStyle = INK.accent; g.font = `700 14px ${FONT}`; g.fillText('Fluts', box.w - 12, box.h + head + 28);
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = INK.muted; g.font = `20px ${FONT}`;
+  g.fillText(footer.tail, 24, side - 46);
+  g.fillText('Data by CoinGecko API', 24, side - 18);
+  g.textAlign = 'right'; g.fillStyle = INK.accent; g.font = `700 28px ${FONT}`; g.fillText('Fluts', side - 24, side - 18);
   canvas.toBlob((b) => save(b, name));
 }
 
@@ -97,7 +102,7 @@ function Head({ title, subtitle }) {
 
 function Foot({ y, text }) {
   return <>
-    {wrap(text, 84).map((l, i) => <text key={i} x="14" y={y + i * 14} fill={INK.muted} fontFamily={FONT} fontSize="11">{l}</text>)}
+    {[...wrap(text, 84), 'Data by CoinGecko API'].map((l, i) => <text key={i} x="14" y={y + i * 14} fill={INK.muted} fontFamily={FONT} fontSize="11">{l}</text>)}
     <text x={W - 14} y={y} textAnchor="end" fill={INK.accent} fontFamily={FONT} fontSize="14" fontWeight="700">Fluts</text>
   </>;
 }
@@ -107,11 +112,11 @@ export function BarChart({ name, title, subtitle, bars, unit = '%', footer, deci
   const row = bars.some((b) => b.note) ? 36 : 28;
   const subLines = subtitle ? wrap(subtitle, 92).length : 0;
   const top = 50 + subLines * 15;
-  const footLines = wrap(footer, 84).length;
+  const footLines = wrap(footer, 84).length + 1;
   const height = top + bars.length * row + 22 + footLines * 14;
   const lo = Math.min(0, ...bars.map((b) => b.value)), hi = Math.max(0, ...bars.map((b) => b.value));
   const left = 170, right = W - 90, x = (v) => left + ((v - lo) / (hi - lo || 1)) * (right - left);
-  const fmt = (v) => `${v < 0 ? '−' : unit === '%' && v > 0 && lo < 0 ? '+' : ''}${Math.abs(v).toFixed(decimals)}${unit}`;
+  const fmt = (v) => (unit === '$' ? dollars(v) : `${v < 0 ? '−' : unit === '%' && v > 0 && lo < 0 ? '+' : ''}${Math.abs(v).toFixed(decimals)}${unit}`);
   return (
     <Frame name={name} height={height}>
       <Head title={title} subtitle={subtitle} />
@@ -131,7 +136,7 @@ export function BarChart({ name, title, subtitle, bars, unit = '%', footer, deci
 }
 
 /** Lines over time. series: [{ name, color, points: [[ms, value], ...] }]. */
-export function LineChart({ name, title, subtitle, series, unit = '%', zeroLine = false, footer, decimals = 2 }) {
+export function LineChart({ name, title, subtitle, series, unit = '%', zeroLine = false, footer, decimals = 2, xFormat }) {
   const all = series.flatMap((s) => s.points);
   const t0 = Math.min(...all.map((p) => p[0])), t1 = Math.max(...all.map((p) => p[0]));
   let lo = Math.min(...all.map((p) => p[1])), hi = Math.max(...all.map((p) => p[1]));
@@ -139,22 +144,28 @@ export function LineChart({ name, title, subtitle, series, unit = '%', zeroLine 
   const pad = (hi - lo || 1) * 0.06; lo -= pad; hi += pad;
   const subLines = subtitle ? wrap(subtitle, 92).length : 0;
   const legendY = 50 + subLines * 15 + 6;
-  const top = legendY + 20, bottom = top + 220, left = 58, right = W - 16;
-  const height = bottom + 30 + 18 + wrap(footer, 84).length * 14;
+  const slots = []; // legend entries wrap onto new rows instead of running off the image
+  let lx = 14, row = 0;
+  for (const s of series) {
+    const w = 30 + s.name.length * 6.6;
+    if (lx + w > W - 14 && lx > 14) { lx = 14; row++; }
+    slots.push([lx, row]); lx += w;
+  }
+  const rows = row + 1;
+  const top = legendY + 14 + rows * 18, bottom = top + 220, left = 58, right = W - 16;
+  const height = bottom + 30 + 18 + (wrap(footer, 84).length + 1) * 14;
   const x = (t) => left + ((t - t0) / (t1 - t0 || 1)) * (right - left);
   const y = (v) => top + ((hi - v) / (hi - lo)) * (bottom - top);
   const fmt = (v) => `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(decimals)}${unit}`;
   const ticks = [0, 1, 2, 3, 4].map((i) => lo + ((hi - lo) * i) / 4);
-  const date = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' });
-  let legendX = 14;
+  const date = xFormat ?? ((ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }));
   return (
     <Frame name={name} height={height}>
       <Head title={title} subtitle={subtitle} />
-      {series.map((s) => {
-        const at = legendX; legendX += 30 + s.name.length * 7.4;
-        return <g key={s.name}><rect x={at} y={legendY - 8} width="14" height="4" rx="2" fill={s.color} />
-          <text x={at + 20} y={legendY} fill={INK.text} fontFamily={FONT} fontSize="12">{s.name}</text></g>;
-      })}
+      {series.map((s, i) => (
+        <g key={s.name}><rect x={slots[i][0]} y={legendY + slots[i][1] * 18 - 8} width="14" height="4" rx="2" fill={s.color} />
+          <text x={slots[i][0] + 20} y={legendY + slots[i][1] * 18} fill={INK.text} fontFamily={FONT} fontSize="12">{s.name}</text></g>
+      ))}
       {ticks.map((v) => <g key={v}>
         <line x1={left} x2={right} y1={y(v)} y2={y(v)} stroke={INK.grid} />
         <text x={left - 6} y={y(v) + 4} textAnchor="end" fill={INK.muted} fontFamily={FONT} fontSize="11">{fmt(v)}</text>

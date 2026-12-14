@@ -87,3 +87,14 @@ Sign-up emails are sent to Buttondown when `BUTTONDOWN_API_KEY` is set. Without 
 
 Mean reversion, after-hours view, watchlist.
 Live runs record premiums to `data/snapshots.jsonl`, used for premium swing.
+
+
+## v7: every chain, every issuer
+
+- Chains read: Solana, Ethereum, BNB Chain, Base, Arbitrum, Avalanche, Mantle, Monad, X Layer (and Robinhood Chain if CoinGecko lists it). Edit `server/chains.mjs` to change the list. A chain that fails to load is skipped with a notice; Solana must load.
+- No issuer is filtered out. Whatever issuers CoinGecko lists for a stock appear (xStocks, Ondo, Backpack, Robinhood, Coinbase, Securitize and others), and tokens with no real trading are hidden and counted in the coverage line.
+- Pages: **Map**, **Market** (onchain size by chain, issuer and stock, volume by chain, premium index), **Compare** (premium by issuer and chain, widest venue gaps, opening-price accuracy by issuer and chain, weekend profile), **Screener**, **Holdings** (Solana wallets), **Ask BUT**.
+- Market size is token supply times price on each chain (CoinGecko onchain `fdv_usd`). The premium index is the volume-weighted average premium of all clean trading tokens: a gauge, not a price index.
+- Weekend profile: each token's premium to Friday's 4pm New York close, every 2 hours until Monday's open, averaged over about 13 weekends.
+- Limits: outside Solana one token is assumed to equal one share (no scaled-amount setting is read), Jupiter quotes and wallet holdings are Solana only, and other chains show an estimate from pool depth.
+- Every chart and map downloads as a 1080 x 1080 image and carries "Data by CoinGecko API".

@@ -5,14 +5,15 @@ import { getJson } from '../server/http.mjs';
 import { createService } from '../server/service.mjs';
 import { USDC } from '../server/live.mjs';
 import { squarify } from '../web/treemap.js';
-import { screen, sortRows, groups, assets, search, venueGaps, quickAnswer, QUICK_QUESTIONS } from '../web/analytics.js';
-import { premiumSeries, standing, openingMisses, nyTime } from '../server/past.mjs';
+import { screen, sortRows, groups, assets, search, venueGaps, quickAnswer, QUICK_QUESTIONS, sizeBy, totals, premiumIndex } from '../web/analytics.js';
+import { premiumSeries, standing, openingMisses, nyTime, weekendProfile } from '../server/past.mjs';
 import { createHistory, MIN_READINGS } from '../server/history.mjs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseAnswer, ask } from '../server/ask.mjs';
 import { subscribe } from '../server/subscribe.mjs';
+import { tokenKey } from '../server/chains.mjs';
 import { pathToFileURL } from 'node:url';
 
 test('premium sign and share multiplier', () => {
@@ -213,12 +214,12 @@ test('a year of premium pairs each share close with the last candle before it', 
 
 test('ready questions give a chart worked out from the data', () => {
   const list = [{ ...t('a', 'X', 99, 100), symbol: 'AX' }, { ...t('b', 'Y', 101, 100), symbol: 'BY' }];
-  const low = quickAnswer(QUICK_QUESTIONS[0], list);
-  assert.equal(low.chart.bars[0].label, 'AX (X)');
+  const low = quickAnswer(QUICK_QUESTIONS[2], list);
+  assert.match(low.chart.bars[0].label, /^AX \(X/);
   assert.ok(Math.abs(low.chart.bars[0].value + 1) < 1e-9);
-  assert.match(quickAnswer(QUICK_QUESTIONS[2], list).text, /Not enough readings/);
+  assert.match(quickAnswer(QUICK_QUESTIONS[3], list).text, /Not enough readings/);
   const eff = { status: 'done', window: 90, issuers: [{ issuer: 'Y', median: 0.2, n: 50, enough: true }, { issuer: 'X', median: 0.5, n: 5, enough: false }] };
-  assert.deepEqual(quickAnswer(QUICK_QUESTIONS[2], list, eff).chart.bars, [{ label: 'Y', value: 0.2 }]);
+  assert.deepEqual(quickAnswer(QUICK_QUESTIONS[3], list, eff).chart.bars, [{ label: 'Y', value: 0.2 }]);
 });
 
 test('Gemini is used when its key is set, moving on if a model name is gone', async () => {
@@ -267,4 +268,28 @@ test('sign-ups go to Buttondown with the key kept on the server', async () => {
   assert.deepEqual(await subscribe({ BUTTONDOWN_API_KEY: 'k' }, 'a@b.co', dup), { stored: true });
   const bad = async () => new Response('', { status: 401 });
   await assert.rejects(subscribe({ BUTTONDOWN_API_KEY: 'k' }, 'a@b.co', bad), /not set up/);
+});
+
+test('market size adds up by issuer and chain, and the index weights by volume', () => {
+  const a = { ...t('a', 'X', 101, 100), size: 300, chainName: 'Solana', chain: 'solana', volume: 100, idle: false };
+  const b = { ...t('b', 'Y', 99, 100), size: 100, chainName: 'Base', chain: 'base', volume: 300, idle: false };
+  assert.deepEqual(sizeBy([a, b], 'chainName'), [{ name: 'Solana', usd: 300 }, { name: 'Base', usd: 100 }]);
+  assert.equal(totals([a, b]).size, 400);
+  assert.equal(totals([a, b]).chains, 2);
+  assert.ok(Math.abs(premiumIndex([a, b]).pct - (1 * 100 + -1 * 300) / 400) < 1e-9);
+  assert.equal(quickAnswer(QUICK_QUESTIONS[1], [a, b]).chart.bars[0].label, 'Solana');
+});
+
+test('weekend profile follows a token from Friday close to Monday', () => {
+  // Friday 2026-03-06 close is 21:00 UTC (winter). A token candle every hour at 101 vs a 100 close.
+  const start = Date.parse('2026-03-06T20:00:00Z') / 1000;
+  const candles = Array.from({ length: 80 }, (_, i) => [start + i * 3600, 101, 101, 101, 101, 5]);
+  const r = weekendProfile(candles, [{ date: '2026-03-06', close: 100 }], 1, Date.parse('2026-03-12T00:00:00Z'));
+  assert.equal(r.weekends, 1);
+  assert.ok(Math.abs(r.byHour.get(10)[0] - 1) < 1e-9);
+});
+
+test('tokens on other chains keep a chain-prefixed key', () => {
+  assert.equal(tokenKey('solana', 'AbC'), 'AbC');
+  assert.equal(tokenKey('base', '0xABC'), 'base:0xabc');
 });

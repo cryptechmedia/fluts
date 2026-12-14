@@ -86,33 +86,72 @@ const GAP_MIN_LIQUIDITY = 10000;
 /** Where the same stock is priced furthest apart between venues, on tokens with usable depth. */
 export function venueGaps(tokens, limit = 10) {
   return assets(tokens.filter((t) => t.liquidity >= GAP_MIN_LIQUIDITY && !t.premium?.suspect))
-    .filter((a) => a.low && a.low.issuer !== a.high.issuer)
+    .filter((a) => a.low && `${a.low.issuer}${a.low.chain}` !== `${a.high.issuer}${a.high.chain}`)
     .map((a) => ({ underlying: a.underlying, low: a.low, high: a.high, gap: a.high.premium.pct - a.low.premium.pct }))
     .sort((a, b) => b.gap - a.gap)
     .slice(0, limit);
 }
 
+/** Value sitting onchain (token supply x price), summed by issuer, chain or stock. Biggest first. */
+export function sizeBy(tokens, key) {
+  const map = new Map();
+  for (const t of tokens) if (t.size > 0) map.set(t[key], (map.get(t[key]) ?? 0) + t.size);
+  return [...map].map(([name, usd]) => ({ name, usd })).sort((a, b) => b.usd - a.usd);
+}
+
+export function sumBy(tokens, key, field) {
+  const map = new Map();
+  for (const t of tokens) if (t[field] > 0) map.set(t[key], (map.get(t[key]) ?? 0) + t[field]);
+  return [...map].map(([name, usd]) => ({ name, usd })).sort((a, b) => b.usd - a.usd);
+}
+
+/** The headline numbers for the Market page. */
+export function totals(tokens) {
+  const live = tokens.filter((t) => !t.idle);
+  return {
+    size: tokens.reduce((s, t) => s + (t.size > 0 ? t.size : 0), 0),
+    volume: live.reduce((s, t) => s + t.volume, 0),
+    liquidity: live.reduce((s, t) => s + t.liquidity, 0),
+    tokens: live.length,
+    stocks: new Set(live.map((t) => t.underlying)).size,
+    issuers: new Set(live.map((t) => t.issuer)).size,
+    chains: new Set(live.map((t) => t.chain)).size
+  };
+}
+
+/** Volume-weighted average premium of every clean, trading token on every chain. A gauge, not a price index. */
+export function premiumIndex(tokens) {
+  const clean = tokens.filter((t) => t.premium && !t.premium.suspect && t.volume > 0);
+  const volume = clean.reduce((s, t) => s + t.volume, 0);
+  return { pct: volume > 0 ? clean.reduce((s, t) => s + t.premium.pct * t.volume, 0) / volume : null, tokens: clean.length };
+}
+
+export const money$ = (n) => (n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(0)}K` : `$${Math.round(n)}`);
+
 /** Instant answers worked out from the data, so the page is useful without any AI key. Each has a chart. */
 export const QUICK_QUESTIONS = [
+  'Which issuer has the most tokenized stock onchain?',
+  'Which chain holds the most tokenized stock?',
   'Which tokens trade furthest below the share price?',
-  'Where do issuers price the same stock furthest apart?',
   'Which issuer tracks the US open best?'
 ];
 
 export function quickAnswer(question, tokens, efficiency) {
-  const signed = (n) => `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(2)}%`;
   const clean = tokens.filter((t) => t.premium && !t.premium.suspect);
-  if (question === QUICK_QUESTIONS[0]) {
+  const bySize = (key, label) => {
+    const rows = sizeBy(tokens, key).slice(0, 10);
+    if (!rows.length) return { text: 'No size figures are loaded yet.' };
+    const total = rows.reduce((s, r) => s + r.usd, 0);
+    return { text: `${rows[0].name} holds the most: ${money$(rows[0].usd)}, or ${Math.round((rows[0].usd / total) * 100)}% of the ${money$(total)} shown. Size is token supply times price.`,
+      chart: { title: `Tokenized stock onchain, by ${label}`, unit: '$', bars: rows.map((r) => ({ label: r.name, value: r.usd })) } };
+  };
+  if (question === QUICK_QUESTIONS[0]) return bySize('issuer', 'issuer');
+  if (question === QUICK_QUESTIONS[1]) return bySize('chainName', 'chain');
+  if (question === QUICK_QUESTIONS[2]) {
     const low = clean.filter((t) => t.liquidity >= GAP_MIN_LIQUIDITY).sort((a, b) => a.premium.pct - b.premium.pct).slice(0, 8);
     if (!low.length) return { text: 'No token with at least $10,000 of liquidity is priced right now.' };
     return { text: `The ${low.length} tokens furthest below the real share price, among those with at least $10,000 of liquidity. Cheaper is not automatically better: issuers differ in legal rights.`,
-      chart: { title: 'Furthest below the share price', unit: '%', bars: low.map((t) => ({ label: `${t.symbol} (${t.issuer})`, value: t.premium.pct })) } };
-  }
-  if (question === QUICK_QUESTIONS[1]) {
-    const gaps = venueGaps(tokens, 8);
-    if (!gaps.length) return { text: 'No stock is traded by two issuers with enough liquidity right now.' };
-    return { text: `Gap between the cheapest and dearest issuer of the same stock, in percentage points, before slippage and fees. ${gaps[0].underlying} is widest at ${gaps[0].gap.toFixed(2)}.`,
-      chart: { title: 'Gap between issuers, same stock', unit: ' pts', bars: gaps.map((g) => ({ label: g.underlying, value: g.gap })) } };
+      chart: { title: 'Furthest below the share price', unit: '%', bars: low.map((t) => ({ label: `${t.symbol} (${t.issuer}, ${t.chainName ?? 'Solana'})`, value: t.premium.pct })) } };
   }
   const ok = efficiency?.status === 'done' ? efficiency.issuers.filter((i) => i.enough) : [];
   if (!ok.length) return { text: efficiency?.status === 'running' ? 'Still measuring opening prices. Ask again in a minute.' : efficiency?.message || 'Not enough readings to compare issuers yet. This needs share price history from Twelve Data and a few weeks of token trading.' };

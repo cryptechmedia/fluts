@@ -1,7 +1,7 @@
 import { allInFromShares, estimateShares, isUsMarketOpen, NETWORK_FEE_USD } from './math.mjs';
 import { createLive, USDC } from './live.mjs';
 import { demoMarket, demoPoints, demoEfficiency } from './demo.mjs';
-import { premiumSeries, dailyPrices, standing, openingMisses, summariseMisses } from './past.mjs';
+import { premiumSeries, dailyPrices, standing, openingMisses, summariseMisses, weekendProfile, WEEKEND_HOURS } from './past.mjs';
 
 export function createService(env, { gaps, onSnapshot } = {}) {
   const demo = env.DEMO === '1' || !env.COINGECKO_API_KEY || !env.FINNHUB_API_KEY;
@@ -29,10 +29,10 @@ export function createService(env, { gaps, onSnapshot } = {}) {
   }
 
   async function buy(token, usd) {
-    const info = { mint: token.mint, symbol: token.symbol, issuer: token.issuer, priceSource: token.priceSource,
+    const info = { mint: token.mint, chain: token.chain, chainName: token.chainName, symbol: token.symbol, issuer: token.issuer, priceSource: token.priceSource,
       uncertaintyPct: token.premium.uncertaintyPct, suspect: token.premium.suspect };
     let shares = null, method = 'jupiter', note = '';
-    if (live) {
+    if (live && token.chain === 'solana') {
       try {
         const q = await live.quote(USDC, token.mint, String(Math.round(usd * 1e6)));
         shares = (Number(q.outAmount) / 10 ** token.decimals) * token.multiplier;
@@ -48,6 +48,7 @@ export function createService(env, { gaps, onSnapshot } = {}) {
 
   async function compare(underlying, usd) {
     const { tokens } = await market();
+    // Jupiter quotes exist for Solana only; other chains get a labelled estimate from pool depth.
     const list = tokens.filter((t) => t.underlying === underlying && t.premium);
     const rows = [];
     for (const t of list) rows.push(await buy(t, usd));
@@ -72,7 +73,7 @@ export function createService(env, { gaps, onSnapshot } = {}) {
     const from = tokens.find((t) => t.mint === held.mint);
     const position = positionOf(held, tokens);
     const heldShares = position.shares;
-    const others = tokens.filter((t) => t.underlying === from.underlying && t.mint !== from.mint && t.premium && !t.premium.suspect);
+    const others = tokens.filter((t) => t.chain === 'solana' && t.underlying === from.underlying && t.mint !== from.mint && t.premium && !t.premium.suspect);
     if (!from.premium || !others.length) return position;
 
     let proceeds;
@@ -95,6 +96,7 @@ export function createService(env, { gaps, onSnapshot } = {}) {
 
   async function wallet(owner) {
     const { tokens } = await market();
+    if (/^0x[0-9a-fA-F]{40}$/.test(owner)) return { positions: [], note: 'That is an EVM address. Holdings currently read Solana wallets only. Paste a Solana address, or use the Map and Screener to compare tokens on every chain.' };
     let held;
     if (live) held = await live.holdings(owner);
     else if (owner === 'sample') held = [{ mint: 'SAMPLE-MSTR-on', raw: String(20e8) }, { mint: 'SAMPLE-TSLA-x', raw: String(5e8) }];
@@ -112,47 +114,60 @@ export function createService(env, { gaps, onSnapshot } = {}) {
   }
 
   let eff = { status: 'idle' };
-  /** Which issuer's token was closest to the real opening price. Measured once in the background. */
+  /** Measured once in the background: opening-price accuracy and the weekend profile, by issuer and by chain. */
   async function efficiency() {
     const { tokens } = await market();
     if (demo) return demoEfficiency(tokens);
     if (!env.TWELVEDATA_API_KEY) return { status: 'unavailable', message: 'Needs a free Twelve Data key for share prices. Add TWELVEDATA_API_KEY to .env.' };
-    const view = () => ({ status: eff.status, done: eff.done, total: eff.total, window: 90, issuers: eff.issuers, message: eff.message });
+    const view = () => ({ status: eff.status, done: eff.done, total: eff.total, window: 90, issuers: eff.issuers, chains: eff.chains, weekend: eff.weekend, stocks: eff.names, message: eff.message });
     if (eff.status === 'running' || (eff.status === 'done' && Date.now() - eff.at < 6 * 3600e3)) return view();
     const byStock = new Map();
     for (const t of tokens) {
       if (!t.premium || t.premium.suspect || t.liquidity < 10000) continue;
       byStock.set(t.underlying, [...(byStock.get(t.underlying) ?? []), t]);
     }
-    // Stocks several issuers trade, most traded first: that is where issuers can be compared.
-    const stocks = [...byStock].filter(([, v]) => new Set(v.map((t) => t.issuer)).size >= 2)
+    // Stocks several venues trade, most traded first: that is where venues can be compared.
+    const stocks = [...byStock].filter(([, v]) => new Set(v.map((t) => t.issuer + t.chain)).size >= 2)
       .sort((a, b) => b[1].reduce((s, t) => s + t.volume, 0) - a[1].reduce((s, t) => s + t.volume, 0)).slice(0, 8);
-    if (!stocks.length) return { status: 'unavailable', message: 'No stock is traded by two issuers with enough liquidity yet.' };
-    eff = { status: 'running', done: 0, total: stocks.length, at: Date.now() };
-    const cutoff = new Date(Date.now() - 95 * 86400e3).toISOString().slice(0, 10);
+    if (!stocks.length) return { status: 'unavailable', message: 'No stock is traded by two venues with enough liquidity yet.' };
+    eff = { status: 'running', done: 0, total: stocks.length, at: Date.now(), names: stocks.map(([u]) => u) };
+    const cutoff = new Date(Date.now() - 100 * 86400e3).toISOString().slice(0, 10);
     (async () => {
-      const byIssuer = new Map();
+      const miss = { issuer: new Map(), chain: new Map() };
+      const wk = new Map(); // issuer -> { byHour: Map, weekends }
       let failure;
       for (const [underlying, list] of stocks) {
         try {
           const shares = (await live.shareHistory(underlying)).filter((s) => s.date >= cutoff);
           for (const t of list) {
-            const r = openingMisses(await live.hourly(t.mint), shares, t.premium.k);
-            const m = byIssuer.get(t.issuer) ?? { values: [], days: 0, stocks: new Set() };
-            m.values.push(...r.misses); m.days += r.days; m.stocks.add(underlying);
-            byIssuer.set(t.issuer, m);
+            const found = await live.hourly(t);
+            const r = openingMisses(found, shares, t.premium.k);
+            for (const [kind, name] of [['issuer', t.issuer], ['chain', t.chainName]]) {
+              const m = miss[kind].get(name) ?? { values: [], days: 0, stocks: new Set() };
+              m.values.push(...r.misses); m.days += r.days; m.stocks.add(underlying);
+              miss[kind].set(name, m);
+            }
+            const w = weekendProfile(found, shares, t.premium.k);
+            const acc = wk.get(t.issuer) ?? { byHour: new Map(WEEKEND_HOURS.map((h) => [h, []])), weekends: 0 };
+            for (const [h, v] of w.byHour) acc.byHour.get(h).push(...v);
+            acc.weekends += w.weekends;
+            wk.set(t.issuer, acc);
           }
         } catch (e) { failure = e; }
         eff.done++;
       }
-      const issuers = summariseMisses(byIssuer);
+      const issuers = summariseMisses(miss.issuer), chains = summariseMisses(miss.chain);
+      const weekend = [...wk].map(([issuer, a]) => ({
+        issuer, weekends: a.weekends,
+        points: WEEKEND_HOURS.filter((h) => a.byHour.get(h).length >= 5).map((h) => [h, a.byHour.get(h).reduce((x, y) => x + y, 0) / a.byHour.get(h).length]),
+        n: WEEKEND_HOURS.reduce((n, h) => n + a.byHour.get(h).length, 0)
+      })).filter((x) => x.points.length > 3);
       eff = issuers.some((i) => i.n)
-        ? { status: 'done', done: eff.total, total: eff.total, at: Date.now(), issuers }
+        ? { status: 'done', done: eff.total, total: eff.total, at: Date.now(), names: eff.names, issuers, chains, weekend }
         : { status: 'idle', message: failure?.message ?? 'No token traded close enough to the open to measure.', at: 0 };
     })();
     return view();
   }
-
 
   /** A year of each venue's premium (or just its price, without share history). */
   async function past(underlying) {
@@ -170,7 +185,7 @@ export function createService(env, { gaps, onSnapshot } = {}) {
       try {
         if (!live) row.points = demoPoints(t);
         else {
-          const found = await live.candles(t.mint);
+          const found = await live.candles(t);
           if (shares) Object.assign(row, premiumSeries(found, shares, t.premium.k));
           else row.points = dailyPrices(found);
         }

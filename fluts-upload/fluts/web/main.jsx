@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { squarify } from './treemap.js';
 import { BarChart, LineChart, DownloadIcon, SERIES_COLORS, exportMap } from './charts.jsx';
-import { screen, sortRows, groups, assets, search, venueGaps, quickAnswer, QUICK_QUESTIONS } from './analytics.js';
+import { sizeBy, sumBy, totals, premiumIndex, money$, screen, sortRows, groups, assets, search, venueGaps, quickAnswer, QUICK_QUESTIONS } from './analytics.js';
 import { venueUrl } from './venues.js';
 
 const pct = (n) => `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(2)}%`;
@@ -36,7 +36,7 @@ function Heatmap({ tokens, sizeBy, selected, onSelect, demo, empty, short, title
   const tiles = squarify(tokens.filter((t) => t[sizeBy] > 0).map((t) => ({ t, value: t[sizeBy] })), box.w, box.h);
   const download = () => {
     const priced = tokens.filter((t) => t.premium).length;
-    exportMap(tiles, box, {
+    exportMap((w, h) => squarify(tokens.filter((t) => t[sizeBy] > 0).map((t) => ({ t, value: t[sizeBy] })), w, h), {
       name: 'fluts-map', title,
       colour: (t) => shade(t.premium?.suspect ? null : t.premium).backgroundColor,
       label: (t) => (t.premium ? pct(t.premium.pct) : 'no ref'),
@@ -98,18 +98,18 @@ function Calculator({ underlying, underlyings, onPick, marketOpen, demo }) {
           <thead><tr><th>Token</th><th>Premium</th><th>Slippage + fees</th><th>All-in vs share</th><th>Cost per share</th><th>Shares</th><th></th></tr></thead>
           <tbody>
             {res.rows.map((r, i) => r.error ? (
-              <tr key={r.mint}><td>{r.symbol}<small>{r.issuer}</small></td><td colSpan="6" className="muted">{r.error}</td></tr>
+              <tr key={r.mint}><td>{r.symbol}<small>{r.issuer} · {r.chainName}</small></td><td colSpan="6" className="muted">{r.error}</td></tr>
             ) : (
               <tr key={r.mint} className={i === 0 && !r.suspect ? 'best' : ''}>
-                <td>{r.symbol}<small>{r.issuer}{i === 0 && !r.suspect ? ' · lowest cost' : ''}{r.suspect ? ' · ⚠ check data' : ''}</small></td>
+                <td>{r.symbol}<small>{r.issuer} · {r.chainName}{i === 0 && !r.suspect ? ' · lowest cost' : ''}{r.suspect ? ' · ⚠ check data' : ''}</small></td>
                 <td data-label="Premium">{pct(r.premiumPct)}{r.uncertaintyPct > 0 && <small>±{r.uncertaintyPct.toFixed(2)}% units</small>}</td>
-                <td data-label="Slippage + fees">{pct(r.executionPct + r.networkPct)}<small>{r.method === 'jupiter' ? 'Jupiter quote' : 'estimated from liquidity'}</small></td>
+                <td data-label="Slippage + fees">{pct(r.executionPct + r.networkPct)}<small>{r.method === 'jupiter' ? 'Jupiter quote' : r.chain === 'solana' ? 'estimated from liquidity' : 'estimate: Jupiter covers Solana only'}</small></td>
                 <td data-label="All-in vs share"><b>{pct(r.totalPct)}</b><small>{money(r.overFairUsd)}</small></td>
                 <td data-label="Cost per share">{money(r.costPerShare)}</td>
                 <td data-label="Shares">{r.shares.toFixed(4)}</td>
                 <td className="buy">
                   {venueUrl(r.issuer) && <a href={venueUrl(r.issuer)} target="_blank" rel="noopener noreferrer">Buy on {r.issuer} ↗</a>}
-                  {!demo && <a href={jupLink(r.mint)} target="_blank" rel="noopener noreferrer">Swap on Jupiter ↗</a>}
+                  {!demo && r.chain === 'solana' && <a href={jupLink(r.mint)} target="_blank" rel="noopener noreferrer">Swap on Jupiter ↗</a>}
                 </td>
               </tr>
             ))}
@@ -179,7 +179,7 @@ function History({ underlying }) {
   );
 }
 
-const PAGES = [['', 'Map'], ['screener', 'Screener'], ['groups', 'Groups'], ['portfolio', 'Holdings'], ['ask', 'Ask AI']];
+const PAGES = [['', 'Map'], ['market', 'Market'], ['compare', 'Compare'], ['screener', 'Screener'], ['portfolio', 'Holdings'], ['ask', 'Ask BUT']];
 
 function useRoute() {
   const read = () => location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
@@ -207,32 +207,28 @@ function WalletError({ message }) {
 function Welcome({ onEnter, count }) {
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState('');
   async function submit(e) {
     e.preventDefault();
     const address = email.trim();
-    setBusy(true); setProblem('');
+    setBusy(true);
     try {
       const res = await fetch('/api/subscribe', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: address }) });
-      const body = await res.json();
-      if (!res.ok) { setProblem(body.error || 'Could not save your email.'); setBusy(false); return; }
-    } catch { setProblem('Could not reach the app server.'); setBusy(false); return; }
+      await res.json();
+    } catch { /* never block a visitor: they come in either way */ }
     onEnter(address);
   }
   return (
     <main className="welcome">
       <p className="mark"><img src="/logo.png" alt="" width="22" height="22" />Fluts</p>
       <h1>The S&amp;P 500 did more while the market was closed</h1>
-      <p>From 2015 to August 2026, buying SPY at the close and selling at the next open returned about <b className="up">123%</b>. Buying at the open and selling at the close returned about <b>67%</b>.</p>
-      <p>Tokenized stocks keep trading after the bell. <b>Fluts</b> shows where their price is at a discount or a premium to the last share price{count ? `, covering ${count} stocks` : ''}.</p>
+      <p className="stat-line">From 2015 to August 2026, buying SPY at the close and selling at the next open returned about <b className="up">123%</b>. The reverse, open to close, returned about <b>67%</b>.</p>
+      <p>Tokenized stocks keep trading after the bell. Fluts compares them against the real share price across chains and issuers{count ? `, covering ${count} stocks` : ''}.</p>
       <form onSubmit={submit}>
-        <label>Email<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-        <button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Subscribe'}</button>
+        <label>Email<input type="email" required autoComplete="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        <button className="primary" disabled={busy}>{busy ? 'Opening…' : 'Continue'}</button>
       </form>
-      {problem && <p className="warn" role="alert">{problem}</p>}
       <button className="link" onClick={() => onEnter('skipped')}>Continue without email</button>
-      <p className="muted small">We use your email only to send Fluts updates. You can unsubscribe in any email.</p>
-      <p className="small"><a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">Powered by CoinGecko API</a></p>
+      <p className="muted small">Your email is used only for Fluts updates. <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">Data by CoinGecko API</a></p>
     </main>
   );
 }
@@ -250,7 +246,7 @@ function AskAI({ tokens, asOf }) {
     setBusy(true);
     if (QUICK_QUESTIONS.includes(text)) {
       // The ready questions are worked out from the data itself, instantly, with no AI key.
-      const eff = text === QUICK_QUESTIONS[2] ? await api('/api/efficiency').catch(() => null) : null;
+      const eff = text === QUICK_QUESTIONS[3] ? await api('/api/efficiency').catch(() => null) : null;
       setChat((c) => [...c, { q: text, ...quickAnswer(text, tokens, eff) }]);
       return setBusy(false);
     }
@@ -265,8 +261,8 @@ function AskAI({ tokens, asOf }) {
   return (
     <>
       <section className="panel">
-        <h2>Ask about the market</h2>
-        {ai === false && <p className="muted">Typed questions are not switched on yet. The three below are answered straight from the data.</p>}
+        <h2>Ask BUT</h2>
+        {ai === false && <p className="muted">Typed questions are not switched on yet. The ready questions below are answered straight from the data.</p>}
         <div className="chips">{QUICK_QUESTIONS.map((s) => <button key={s} disabled={busy} onClick={() => send(s)}>{s}</button>)}</div>
         <div aria-live="polite">
           {chat.map((m, i) => <div className="turn" key={i}><p className="q">{m.q}</p><p className="a">{m.text}</p>
@@ -275,7 +271,7 @@ function AskAI({ tokens, asOf }) {
           {busy && <p className="muted">Thinking…</p>}
         </div>
         <form className="ask" onSubmit={(e) => { e.preventDefault(); if (ai) send(question.trim()); }}>
-          <input aria-label="Your question" maxLength="500" placeholder="Ask a question, e.g. chart the cheapest tech tokens" disabled={!ai} value={question} onChange={(e) => setQuestion(e.target.value)} />
+          <input aria-label="Your question" maxLength="500" placeholder="Ask anything, e.g. price of AAPL on every venue" disabled={!ai} value={question} onChange={(e) => setQuestion(e.target.value)} />
           <button className="primary" disabled={!ai || busy}>Ask</button>
         </form>
         {ai && <p className="muted">AI answers can be wrong, and any chart it draws only uses figures it was given. Check the other pages.</p>}
@@ -285,9 +281,10 @@ function AskAI({ tokens, asOf }) {
         <dl>
           <dt>Premium or discount</dt><dd>How far the token trades above or below the real share price.</dd>
           <dt>All-in cost</dt><dd>The premium or discount plus slippage and fees for your order size.</dd>
+          <dt>Market size</dt><dd>Token supply times price: the value of a stock’s tokens sitting onchain.</dd>
           <dt>Opening miss</dt><dd>How far a token’s price, in the last hour before the US market opened, was from the share’s real opening price. Smaller is better.</dd>
           <dt>Premium swing</dt><dd>How much the premium has moved across saved readings.</dd>
-          <dt>Liquidity</dt><dd>Money sitting in the token’s Solana pools. More of it means a large order moves the price less.</dd>
+          <dt>Liquidity</dt><dd>Money sitting in the token’s trading pools. More of it means a large order moves the price less.</dd>
         </dl>
       </section>
     </>
@@ -296,26 +293,25 @@ function AskAI({ tokens, asOf }) {
 
 // One plain line per page: what it is for.
 const INTRO = {
-  '': 'Which tokenized stocks cost less (green) or more (red) than the real share. Tap a tile to compare issuers.',
-  screener: 'Filter every token by price gap, total cost, trading volume and liquidity.',
-  groups: 'Which issuer tracks the US open best, and whether an issuer or sector is trading cheap or expensive right now.',
-  portfolio: 'What a Solana wallet holds, and whether the same stock is better value from another issuer.',
-  ask: 'Plain answers about today’s prices.'
+  '': 'Green tokens cost less than the real share, red cost more. Tap a tile to compare venues.',
+  market: 'How much tokenized stock sits onchain, and where.',
+  compare: 'Which issuers and chains price stocks closest to the real thing, including weekends.',
+  screener: 'Filter every token by price gap, cost, volume and liquidity.',
+  portfolio: 'What a Solana wallet holds, and whether another issuer is better value.',
+  ask: 'Ask for a price, a size or a comparison. Charts download as images.'
 };
 
-function Coverage({ tokens, coverage }) {
-  const by = coverage?.byIssuer;
-  const count = new Map();
-  for (const t of tokens) if (!t.idle) count.set(t.issuer, (count.get(t.issuer) ?? 0) + 1);
-  const issuers = [...count].sort((a, b) => b[1] - a[1]);
-  const hidden = by ? Object.entries(by).filter(([, v]) => v.trading === 0 && v.listed > 0) : [];
+function Coverage({ coverage, tokens }) {
+  const live = tokens.filter((t) => !t.idle);
+  const chains = new Set(live.map((t) => t.chain)).size, issuers = new Set(live.map((t) => t.issuer)).size;
+  const quiet = coverage?.byChain ? Object.entries(coverage.byChain).filter(([, v]) => v.trading === 0).map(([n]) => n) : [];
   return (
-    <p className="coverage">Covering <b>{new Set(tokens.filter((t) => !t.idle).map((t) => t.underlying)).size} stocks and ETFs</b> that trade on Solana, from <b>{issuers.length} issuers</b>: {issuers.map(([n, c]) => `${n} (${c} tokens${by?.[n] ? ` of ${by[n].listed} listed` : ''})`).join(', ')}.
-      {hidden.length > 0 && ` Listed by CoinGecko but not trading on Solana, so left out: ${hidden.map(([n, v]) => `${n} (${v.listed})`).join(', ')}.`}</p>
+    <p className="coverage"><b>{new Set(live.map((t) => t.underlying)).size} stocks</b> · <b>{live.length} tokens</b> · <b>{issuers} issuers</b> · <b>{chains} chains</b>
+      {coverage ? ` of ${coverage.tokens} listed. The rest have no real trading and are hidden.` : ''}{quiet.length ? ` No trading found on ${quiet.join(', ')}.` : ''}</p>
   );
 }
 
-const COLUMNS = [['symbol', 'Token'], ['issuer', 'Issuer'], ['sector', 'Sector'], ['premiumPct', 'Premium'], ['allIn', 'Est. all-in'],
+const COLUMNS = [['symbol', 'Token'], ['issuer', 'Issuer'], ['chainName', 'Chain'], ['sector', 'Sector'], ['premiumPct', 'Premium'], ['allIn', 'Est. all-in'],
   ['volume', '24h volume'], ['liquidity', 'Liquidity'], ['swing', 'Premium swing']];
 const NUMBER_FILTERS = [['minPremium', 'Premium from %'], ['maxPremium', 'Premium to %'], ['maxAllIn', 'Max all-in %'],
   ['minVolume', 'Min volume $'], ['minLiquidity', 'Min liquidity $'], ['maxSwing', 'Max swing %']];
@@ -348,8 +344,8 @@ function Screener({ tokens, onPick, query }) {
         ))}</tr></thead>
         <tbody>{rows.slice(0, count).map((r) => (
           <tr key={r.mint}>
-            <td><button className="plain name" onClick={() => onPick(r.underlying)}>{r.symbol}</button><small className="phone">{r.issuer}</small>{r.premium.suspect && <small>⚠ check data</small>}</td>
-            <td>{r.issuer}</td><td>{r.sector}</td><td>{pct(r.premiumPct)}</td>
+            <td><button className="plain name" onClick={() => onPick(r.underlying)}>{r.symbol}</button><small className="phone">{r.issuer} · {r.chainName}</small>{r.premium.suspect && <small>⚠ check data</small>}</td>
+            <td>{r.issuer}</td><td>{r.chainName}</td><td>{r.sector}</td><td>{pct(r.premiumPct)}</td>
             <td>{r.allIn == null ? '—' : pct(r.allIn)}</td>
             <td>{compact(r.volume)}</td><td>{compact(r.liquidity)}</td>
             <td>{r.swing == null ? '—' : `${r.swing.toFixed(2)}%`}</td>
@@ -357,79 +353,108 @@ function Screener({ tokens, onPick, query }) {
         ))}</tbody>
       </table></div>
       {rows.length > count && <button onClick={() => setCount(count + 100)}>Show more ({rows.length - count} left)</button>}
-      <p className="muted">{rows.length} tokens. Issuer and sector filters above apply here too. All-in is estimated from liquidity; select a token for its quote.
+      <p className="muted">{rows.length} tokens. Filters above apply here too. All-in is estimated from liquidity; select a token for its quote.
         Premium swing is the standard deviation of saved premium readings, a rough stand-in for tracking error. It stays blank until about an hour of live readings exist.</p>
     </section>
   );
 }
 
-function Efficiency() {
-  const res = useEfficiency();
-  const ok = res?.issuers?.filter((i) => i.enough) ?? [];
-  const thin = res?.issuers?.filter((i) => !i.enough) ?? [];
-  return (
-    <section className="panel">
-      <h2>Which issuer tracks the open best</h2>
-      <p className="muted">Stocks keep trading as tokens overnight. The test: in the last hour before the US market opened, how far was each issuer’s token from the share’s real opening price? Smaller is better.</p>
-      {!res && <p className="muted">Loading…</p>}
-      {res?.status === 'unavailable' && <p className="warn">{res.message}</p>}
-      {res?.status === 'idle' && <p className="muted">{res.message || 'Not measured yet.'}</p>}
-      {res?.status === 'running' && <p className="muted">Measuring: {res.done} of {res.total} stocks done. This runs once in the background and takes about a minute.</p>}
-      {res?.status === 'done' && ok.length > 0 && <BarChart name="fluts-opening-miss" decimals={2}
-        title="Typical miss against the opening price"
-        subtitle={`Median gap between the token’s price just before the US open and the real opening price, last ${res.window} days. Lower is better.`}
-        bars={ok.map((i) => ({ label: i.issuer, value: i.median, note: `${i.n} readings, ${i.stocks} stocks` }))}
-        footer={`${ok.reduce((n, i) => n + i.n, 0)} readings of ${ok.length} issuers on the ${ok[0].stocks === ok.at(-1).stocks ? ok[0].stocks : 'most traded'} stocks that two or more issuers trade. Days with no trade in the last 2 hours before the open are skipped. Tokens: CoinGecko onchain hourly. Opens: Twelve Data.${res.demo ? ' SAMPLE DATA.' : ''}`} />}
-      {res?.status === 'done' && thin.length > 0 && <p className="muted">Too few readings to rank: {thin.map((i) => `${i.issuer} (${i.n})`).join(', ')}. At least 20 are needed.</p>}
-      {res?.status === 'done' && !ok.length && <p className="muted">No issuer has the 20 readings needed for a fair comparison yet.</p>}
-    </section>
-  );
+const when$ = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const FOOT = (asOf, extra = '') => `Data as of ${when$(asOf)}. ${extra}`.trim();
+
+function Stat({ label, value, note }) {
+  return <div className="stat"><span>{label}</span><b>{value}</b>{note && <small>{note}</small>}</div>;
 }
 
-function Groups({ tokens, onPick }) {
+function Market({ tokens, asOf, coverage, demo }) {
+  const t = totals(tokens);
+  const index = premiumIndex(tokens);
+  const issuers = sizeBy(tokens, 'issuer').slice(0, 12);
+  const chains = sizeBy(tokens, 'chainName');
+  const stocks = sizeBy(tokens, 'underlying').slice(0, 10);
+  const volume = sumBy(tokens.filter((x) => !x.idle), 'chainName', 'volume');
+  const suffix = demo ? ' SAMPLE DATA.' : '';
+  const share = (rows) => rows.length && t.size ? ` ${rows[0].name} is ${Math.round((rows[0].usd / t.size) * 100)}% of the total.` : '';
   return (
     <>
-    <Efficiency />
-    <section className="panel">
-      <h2>Which groups are rich or cheap</h2>
-      <div className="pair">
-        {[['issuer', 'Issuer'], ['sector', 'Sector']].map(([key, label]) => (
-          <div className="scroll" key={key}><table className="grp">
-            <thead><tr><th>{label}</th><th>Premium</th><th>Below / above</th><th>24h volume</th></tr></thead>
-            <tbody>{groups(tokens, key).map((g) => (
-              <tr key={g.name}>
-                <td><button className="plain name" onClick={() => onPick(key, g.name)}>{g.name}</button></td>
-                <td><span className="chip" style={shade({ pct: g.premiumPct })}>{pct(g.premiumPct)}</span></td>
-                <td>{g.cheap} / {g.rich}</td><td>{compact(g.volume)}</td>
-              </tr>
-            ))}</tbody>
-          </table></div>
-        ))}
+      <section className="stats">
+        <Stat label="Tokenized stock onchain" value={money$(t.size)} note="supply × price" />
+        <Stat label="24h trading volume" value={money$(t.volume)} />
+        <Stat label="Pool liquidity" value={money$(t.liquidity)} />
+        <Stat label="Onchain premium index" value={index.pct == null ? '—' : pct(index.pct)} note={`${index.tokens} tokens, volume-weighted`} />
+      </section>
+      <p className="muted">{t.stocks} stocks, {t.tokens} trading tokens, {t.issuers} issuers, {t.chains} chains. The premium index is a gauge of how far tokens sit from the real share on average, not a price index.</p>
+      <div className="chartgrid">
+      {chains.length > 0 && <BarChart name="fluts-size-by-chain" unit="$" title="Tokenized stock onchain, by chain" bars={chains.map((r) => ({ label: r.name, value: r.usd }))}
+        subtitle={`Market size: token supply times price.${share(chains)}`}
+        footer={FOOT(asOf, `${chains.length} chains, ${tokens.filter((x) => x.size > 0).length} tokens. CoinGecko onchain.${suffix}`)} />}
+      {issuers.length > 0 && <BarChart name="fluts-size-by-issuer" unit="$" title="Tokenized stock onchain, by issuer" bars={issuers.map((r) => ({ label: r.name, value: r.usd }))}
+        subtitle={`Same measure, split by who issued the token.${share(issuers)}`}
+        footer={FOOT(asOf, `${issuers.length} issuers shown. CoinGecko onchain.${suffix}`)} />}
+      {stocks.length > 0 && <BarChart name="fluts-size-by-stock" unit="$" title="Biggest stocks onchain" bars={stocks.map((r) => ({ label: r.name, value: r.usd }))}
+        subtitle="Token value summed across every issuer and chain."
+        footer={FOOT(asOf, `Top ${stocks.length} stocks. CoinGecko onchain.${suffix}`)} />}
+      {volume.length > 0 && <BarChart name="fluts-volume-by-chain" unit="$" title="24h trading volume, by chain" bars={volume.map((r) => ({ label: r.name, value: r.usd }))}
+        subtitle="Where tokenized stocks are actually traded today."
+        footer={FOOT(asOf, `${volume.length} chains. CoinGecko onchain.${suffix}`)} />}
       </div>
-      <p className="muted">Average premium weighted by 24h volume. Flagged tokens are left out. Select a name to open it in the screener.</p>
-    </section>
+      {coverage?.otherChains?.length > 0 && <p className="muted small">Also listed by CoinGecko on chains Fluts does not read yet: {coverage.otherChains.slice(0, 6).join(', ')}.</p>}
     </>
   );
 }
 
-function VenueGaps({ tokens, onPick }) {
-  const rows = venueGaps(tokens);
-  if (!rows.length) return null;
-  const side = (t) => <>{pct(t.premium.pct)}<small>{t.issuer}</small></>;
+function Compare({ tokens, asOf, demo, onPick }) {
+  const res = useEfficiency();
+  const suffix = demo ? ' SAMPLE DATA.' : '';
+  const prem = (key) => groups(tokens, key).map((g) => ({ label: g.name, value: g.premiumPct, note: `${g.count} tokens` }));
+  const byIssuer = prem('issuer'), byChain = prem('chainName');
+  const gaps = venueGaps(tokens, 8);
+  const done = res?.status === 'done';
+  const ok = (rows) => (rows ?? []).filter((i) => i.enough);
+  const missBars = (rows) => ok(rows).map((i) => ({ label: i.issuer, value: i.median, note: `${i.n} readings, ${i.stocks} stocks` }));
+  const thin = (rows) => (rows ?? []).filter((i) => !i.enough);
+  const readings = (rows) => ok(rows).reduce((n, i) => n + i.n, 0);
+  const window = `last ${res?.window ?? 90} days, ${res?.stocks?.length ?? 0} most traded stocks`;
   return (
-    <section className="panel">
-      <h2>Same stock, different price</h2>
-      <div className="scroll"><table className="gaps">
-        <thead><tr><th>Stock</th><th>Cheapest</th><th>Dearest</th><th>Gap on $1,000</th></tr></thead>
-        <tbody>{rows.map((r) => (
-          <tr key={r.underlying}>
-            <td><button className="plain name" onClick={() => onPick(r.underlying)}>{r.underlying}</button></td>
-            <td>{side(r.low)}</td><td>{side(r.high)}</td><td><b className="gain">{money(r.gap * 10)}</b></td>
-          </tr>
-        ))}</tbody>
-      </table></div>
-      <p className="muted">Price difference between venues before slippage and fees, for tokens with at least $10,000 of liquidity. Select a stock for the all-in cost. Issuers differ in legal rights.</p>
-    </section>
+    <>
+      <div className="chartgrid">
+      {byIssuer.length > 0 && <BarChart name="fluts-premium-by-issuer" title="Average premium, by issuer"
+        subtitle="Below zero: cheaper than the real share. Volume-weighted across each issuer’s tokens, flagged tokens left out."
+        bars={byIssuer} footer={FOOT(asOf, `${tokens.filter((t) => t.premium && !t.premium.suspect).length} tokens. CoinGecko onchain, Finnhub.${suffix}`)} />}
+      {byChain.length > 0 && <BarChart name="fluts-premium-by-chain" title="Average premium, by chain"
+        subtitle="The same measure split by chain. Outside Solana one token is assumed to equal one share."
+        bars={byChain} footer={FOOT(asOf, `CoinGecko onchain, Finnhub.${suffix}`)} />}
+      {gaps.length > 0 && <>
+        <BarChart name="fluts-venue-gaps" unit=" pts" title="Same stock, widest price gap between venues"
+          subtitle="Gap between the cheapest and dearest venue of one stock, in percentage points, before slippage and fees."
+          bars={gaps.map((g) => ({ label: g.underlying, value: g.gap, note: `${g.low.issuer} ${g.low.chainName} vs ${g.high.issuer} ${g.high.chainName}` }))}
+          footer={FOOT(asOf, `Tokens with at least $10,000 of liquidity.${suffix}`)} />
+      </>}
+      </div>
+      {gaps.length > 0 && <p className="chips"><span className="muted">Open a stock:</span>{gaps.slice(0, 6).map((g) => <button key={g.underlying} onClick={() => onPick(g.underlying)}>{g.underlying}</button>)}</p>}
+      <h2 className="section">Overnight and weekends</h2>
+      {!res && <p className="muted">Loading…</p>}
+      {res?.status === 'unavailable' && <p className="warn">{res.message}</p>}
+      {res?.status === 'idle' && <p className="muted">{res.message || 'Not measured yet.'}</p>}
+      {res?.status === 'running' && <p className="muted">Measuring {res.done} of {res.total} stocks. This runs once in the background and takes a few minutes. Charts appear here when it finishes.</p>}
+      <div className="chartgrid">
+      {done && ok(res.issuers).length > 0 && <BarChart name="fluts-opening-miss-issuer" title="Who tracks the US open best, by issuer"
+        subtitle={`Median gap between the token price in the hour before the US open and the real opening price, ${window}. Lower is better.`}
+        bars={missBars(res.issuers)} footer={FOOT(asOf, `${readings(res.issuers)} readings. Days with no trade in the last 2 hours before the open are skipped. Opens: Twelve Data.${suffix}`)} />}
+      {done && ok(res.chains).length > 0 && <BarChart name="fluts-opening-miss-chain" title="Who tracks the US open best, by chain"
+        subtitle={`Same test, split by chain, ${window}. Lower is better.`}
+        bars={missBars(res.chains)} footer={FOOT(asOf, `${readings(res.chains)} readings. Opens: Twelve Data.${suffix}`)} />}
+      </div>
+      {done && thin(res.issuers).length > 0 && <p className="muted small">Too few readings to rank: {thin(res.issuers).map((i) => `${i.issuer} (${i.n})`).join(', ')}. At least 20 are needed.</p>}
+      <div className="chartgrid">
+      {done && res.weekend?.length > 0 && <LineChart name="fluts-weekend" title="The weekend, hour by hour" zeroLine
+        xFormat={(h) => (h === 0 ? 'Fri 4pm NY' : 'Mon open')}
+        subtitle="Average token premium to Friday’s closing share price, from Friday 4pm to Monday’s open, by issuer."
+        series={res.weekend.map((w, i) => ({ name: w.issuer, color: SERIES_COLORS[i % SERIES_COLORS.length], points: w.points }))}
+        footer={FOOT(asOf, `${res.weekend.reduce((n, w) => n + w.n, 0)} readings over ${Math.max(...res.weekend.map((w) => w.weekends))} weekends, ${window}. Closes: Twelve Data.${suffix}`)} />}
+      </div>
+      {done && !ok(res.issuers).length && <p className="muted">No issuer has the 20 readings needed for a fair comparison yet.</p>}
+    </>
   );
 }
 
@@ -468,7 +493,7 @@ function Wallet({ demo, state, load, connect }) {
         <input aria-label="Solana wallet address" placeholder="Or paste any Solana wallet address" value={address} onChange={(e) => setAddress(e.target.value)} />
         <button>View</button>
       </form>
-      <p className="muted">Read-only: only the public address is used. Nothing is signed.</p>
+      <p className="muted">Solana wallets only. Read-only: only the public address is used. Nothing is signed.</p>
       {state.status === 'loading' && <p className="muted">Reading holdings…</p>}
       {state.status === 'error' && <WalletError message={state.error} />}
       {state.status === 'done' && <>
@@ -479,10 +504,27 @@ function Wallet({ demo, state, load, connect }) {
   );
 }
 
+function SiteFooter({ asOf, demo }) {
+  return (
+    <footer className="site">
+      <p className="tag"><img src="/logo.png" alt="" width="20" height="20" /><b>Fluts</b></p>
+      <p className="blurb">Evidence, not hype. Where tokenized stocks trade against the real share price, on every chain and issuer, from onchain data.</p>
+      <nav aria-label="Footer">
+        <a href="#/market">Market size</a><a href="#/compare">Compare issuers</a>
+        <a href="#/ask">Ask BUT</a><a href="#/screener">Screener</a>
+        <a href="https://github.com/cryptechmedia/fluts" target="_blank" rel="noreferrer">Source code</a>
+        <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">Data by CoinGecko API</a>
+      </nav>
+      <p className="small">{demo ? 'All figures are sample data. ' : ''}Token prices and market size: CoinGecko. Share prices: Finnhub, Twelve Data. Solana quotes: Jupiter. Updated {new Date(asOf).toLocaleTimeString()}.</p>
+      <p className="small">Figures describe market data, not recommendations. Issuers differ in legal rights.</p>
+    </footer>
+  );
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [filters, setFilters] = useState({ issuer: 'All', sector: 'All', sizeBy: 'volume' });
+  const [filters, setFilters] = useState({ issuer: 'All', sector: 'All', chainName: 'All', sizeBy: 'volume' });
   const [wallet, setWallet] = useState({ status: 'idle' });
   const [page, ticker] = useRoute();
   const [query, setQuery] = useState('');
@@ -519,11 +561,11 @@ function App() {
 
   // Only live data may put a coverage number on the front page.
   if (!email) return <Welcome onEnter={enter} count={data?.mode === 'live' ? new Set(data.tokens.filter((t) => t.premium).map((t) => t.underlying)).size : 0} />;
-  if (!data) return <main><Brand /><p className={error ? 'warn' : 'muted'}>{error || 'Loading every tokenized stock on Solana. The first load takes 1 to 3 minutes.'}</p></main>;
+  if (!data) return <main><Brand /><p className={error ? 'warn' : 'muted'}>{error || 'Loading tokenized stocks from every chain. The first load takes 1 to 3 minutes.'}</p></main>;
 
   const traded = data.tokens.filter((t) => t.premium);
   const options = (key) => ['All', ...[...new Set(traded.map((t) => t[key]))].sort()];
-  const shown = data.tokens.filter((t) => ['issuer', 'sector'].every((k) => filters[k] === 'All' || t[k] === filters[k]));
+  const shown = data.tokens.filter((t) => ['issuer', 'sector', 'chainName'].every((k) => filters[k] === 'All' || t[k] === filters[k]));
   const underlyings = [...new Set(data.tokens.filter((t) => t.premium).map((t) => t.underlying))].sort();
   const priced = shown.filter((t) => t.premium && !t.premium.suspect).sort((a, b) => a.premium.pct - b.premium.pct);
   const MAP_LIMIT = 40; // beyond this the tiles are too small to read
@@ -542,13 +584,13 @@ function App() {
   return (
     <main>
       <header>
-        <div><Brand /><p className="muted">Tokenized stocks on Solana against the real share price</p></div>
+        <div><Brand /><p className="muted">Tokenized stocks on every major chain, against the real share price</p></div>
         <span className="status">{data.marketOpen ? '● US market open' : '○ US market closed: premium is against the last share price'}</span>
       </header>
       <nav>{PAGES.map(([path, label]) => <a key={path} href={`#/${path}`} aria-current={(page || '') === path ? 'page' : undefined}>{label}</a>)}</nav>
       {INTRO[page || ''] && <p className="intro">{INTRO[page || '']}</p>}
       {page === 'stock' && <p className="intro">What it costs to buy {ticker} from each issuer, and whether today’s price gap is normal.</p>}
-      {['', 'screener', 'groups'].includes(page || '') && <Coverage tokens={traded} coverage={data.coverage} />}
+      {['', 'screener', 'compare'].includes(page || '') && <Coverage tokens={data.tokens} coverage={data.coverage} />}
       {demo && <p className="banner">Sample data. Every price and premium on this screen is made up. Add API keys in <code>.env</code> for live data.</p>}
       {[...data.warnings, error].filter(Boolean).map((w) => <p className="warn" key={w}>{w}</p>)}
 
@@ -557,31 +599,28 @@ function App() {
       {!page && <>
         <SearchBox value={query} onChange={setQuery} />
         <div className="controls">
-          {dropdown('issuer', 'Issuer')}{dropdown('sector', 'Sector')}
+          {dropdown('issuer', 'Issuer')}{dropdown('chainName', 'Chain')}{dropdown('sector', 'Sector')}
           <label>Size by <select value={filters.sizeBy} onChange={set('sizeBy')}><option value="volume">24h volume</option><option value="liquidity">Liquidity</option></select></label>
           {legend}
         </div>
         {query.trim() && <p className="chips">{matches.slice(0, 12).map((a) => <button key={a.underlying} onClick={() => openStock(a.underlying)}>{a.underlying} {pct(a.premium.pct)}</button>)}
-          {!matches.length && <span className="muted">No stock trading on Solana matches “{query.trim()}”.</span>}</p>}
+          {!matches.length && <span className="muted">No traded stock matches “{query.trim()}”.</span>}</p>}
         <Heatmap tokens={matches.slice(0, MAP_LIMIT)} sizeBy={filters.sizeBy} onSelect={openStock} demo={demo} empty="No stocks match." />
         {priced.length > 1 && <p className="extremes">
           Cheapest <button onClick={() => openStock(priced[0].underlying)}>{priced[0].symbol} {pct(priced[0].premium.pct)}</button>
           Richest <button onClick={() => openStock(priced.at(-1).underlying)}>{priced.at(-1).symbol} {pct(priced.at(-1).premium.pct)}</button>
         </p>}
-        <p className="muted">{matches.length > MAP_LIMIT ? `Showing the ${MAP_LIMIT} biggest of ${matches.length} stocks; search to find any other. ` : ''}
-          Each tile is one stock: its colour and figure are the volume-weighted average across venues. Select it to see each venue.
-          {data.coverage ? ` CoinGecko lists ${data.coverage.tokens} tokens for ${data.coverage.stocks} stocks and ETFs on Solana; ${data.coverage.idle} are hidden because almost nobody trades them.` : ''}
-        </p>
-        <VenueGaps tokens={shown} onPick={openStock} />
+        <p className="muted small">{matches.length > MAP_LIMIT ? `Top ${MAP_LIMIT} of ${matches.length} stocks shown; search for any other. ` : ''}Each tile is one stock, coloured by its volume-weighted premium across venues.</p>
       </>}
 
       {page === 'screener' && <>
         <SearchBox value={query} onChange={setQuery} />
-        <div className="controls">{dropdown('issuer', 'Issuer')}{dropdown('sector', 'Sector')}</div>
+        <div className="controls">{dropdown('issuer', 'Issuer')}{dropdown('chainName', 'Chain')}{dropdown('sector', 'Sector')}</div>
         <Screener tokens={shown} onPick={openStock} query={query} />
       </>}
 
-      {page === 'groups' && <Groups tokens={data.tokens} onPick={(key, name) => { setFilters({ ...filters, issuer: 'All', sector: 'All', [key]: name }); go('screener'); }} />}
+      {page === 'market' && <Market tokens={data.tokens} asOf={data.asOf} coverage={data.coverage} demo={demo} />}
+      {page === 'compare' && <Compare tokens={data.tokens} asOf={data.asOf} demo={demo} onPick={openStock} />}
 
       {page === 'portfolio' && <>
         <Wallet demo={demo} state={wallet} load={load} connect={connect} />
@@ -596,13 +635,24 @@ function App() {
       {page === 'stock' && (known ? <>
         <div className="controls"><a href="#/">← All stocks</a><h2 className="venue-title">{ticker} by venue</h2>{legend}</div>
         <Heatmap short tokens={data.tokens.filter((t) => t.underlying === ticker && t.premium).map((t, i, all) => ({
-          ...t, symbol: t.issuer, issuer: t.symbol, size: Math.max(t.volume, all.reduce((s, x) => s + x.volume, 0) * 0.15, 1)
+          ...t, symbol: t.issuer, issuer: `${t.symbol} · ${t.chainName}`, size: Math.max(t.volume, all.reduce((s, x) => s + x.volume, 0) * 0.15, 1)
         }))} sizeBy="size" onSelect={() => {}} demo={demo} empty="" />
+        <section className="panel">
+          <h2>{ticker} on each venue</h2>
+          <div className="scroll"><table className="gaps">
+            <thead><tr><th>Venue</th><th>Price</th><th>Premium</th><th>Market size</th><th>Liquidity</th><th>24h volume</th></tr></thead>
+            <tbody>{data.tokens.filter((t) => t.underlying === ticker && t.premium).sort((a, b) => b.liquidity - a.liquidity).map((t) => (
+              <tr key={t.mint}><td>{t.issuer}<small>{t.chainName}</small></td><td>{money(t.price)}</td><td>{pct(t.premium.pct)}</td>
+                <td>{t.size ? money$(t.size) : '—'}</td><td>{money$(t.liquidity)}</td><td>{money$(t.volume)}</td></tr>
+            ))}</tbody>
+          </table></div>
+          <p className="muted small">Market size is token supply times price on that chain. Price is the token’s, not the share’s.</p>
+        </section>
         <Calculator underlying={ticker} underlyings={underlyings} onPick={openStock} marketOpen={data.marketOpen} demo={demo} />
         <History underlying={ticker} />
       </> : <p className="warn">No priced token for “{ticker}”. <a href="#/">Back to the map</a></p>)}
 
-      <footer className="muted">{data.mode === 'demo' ? 'All figures are sample data.' : <><a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">Powered by CoinGecko API</a>. Share prices: Finnhub. Quotes: Jupiter.</>} Updated {new Date(data.asOf).toLocaleTimeString()}.</footer>
+      <SiteFooter asOf={data.asOf} demo={demo} />
     </main>
   );
 }

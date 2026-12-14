@@ -88,3 +88,30 @@ export function summariseMisses(byIssuer, minimum = 20) {
     enough: m.values.length >= minimum
   })).sort((a, b) => (a.median ?? Infinity) - (b.median ?? Infinity));
 }
+
+/**
+ * The weekend, hour by hour: each token's premium to Friday's 4pm New York close, from Friday
+ * evening to Monday morning, as an average over weekends. Returns Map(hour offset -> values).
+ */
+export const WEEKEND_HOURS = Array.from({ length: 34 }, (_, i) => i * 2); // 0..66 hours after the Friday close
+export function weekendProfile(candles, shares, k, now = Date.now()) {
+  const ends = candles.map((c) => [(c[0] + 3600) * 1000, c[4]]).sort((a, b) => a[0] - b[0]);
+  const out = new Map(WEEKEND_HOURS.map((h) => [h, []]));
+  let weekends = 0;
+  for (const s of shares) {
+    if (new Date(`${s.date}T12:00:00Z`).getUTCDay() !== 5 || !(s.close > 0)) continue;
+    const t0 = nyTime(s.date, 16, 0);
+    if (!t0 || t0 + 66 * 3600e3 > now || !ends.length || t0 < ends[0][0]) continue;
+    weekends++;
+    let i = 0;
+    for (const h of WEEKEND_HOURS) {
+      const at = t0 + h * 3600e3;
+      while (i < ends.length && ends[i][0] <= at) i++;
+      const last = ends[i - 1];
+      if (!last || at - last[0] > 3 * 3600e3) continue;
+      const pct = (last[1] / (s.close * k) - 1) * 100;
+      if (Math.abs(pct) <= SUSPECT_PCT) out.get(h).push(pct);
+    }
+  }
+  return { byHour: out, weekends };
+}

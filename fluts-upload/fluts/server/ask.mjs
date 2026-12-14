@@ -1,24 +1,42 @@
+import { sizeBy, premiumIndex } from '../web/analytics.js';
 // "Ask AI" page: answers market questions using only the data on screen.
 // Google Gemini (has a free tier) if GEMINI_API_KEY is set, otherwise Claude.
 const LIMIT = { perMinute: 6, perDay: 200 }; // protects the key if the app is public
 let minute = [], day = [];
 
-const SYSTEM = `You are the assistant inside Fluts, which compares tokenized stocks on Solana with the real share price.
+const SYSTEM = `You are Ask BUT, the assistant inside Fluts. Fluts compares tokenized stocks across chains (Solana, Ethereum, BNB Chain, Base, Arbitrum, Avalanche, Mantle, Monad, X Layer) and issuers with the real share price.
 Reply with JSON only, no other text: {"answer": "plain English, under 100 words", "chart": null}
-Add a chart only when the question compares things: "chart": {"title": "...", "unit": "%", "bars": [{"label": "...", "value": 1.23}]} with at most 10 bars. Every value must be copied from DATA, never worked out or guessed.
-Use only DATA for any figure; if it is not there, say so. premiumPct below 0 means the token is cheaper than the share.
-openingMissPct is how far, in percent, an issuer's tokens typically were from the real opening price in the last hour before the US open (lower means the token anticipated the open better); observations is how many readings it rests on.
-Do not tell anyone to buy, sell or hold. Issuers differ in legal rights, so cheapest is not automatically equivalent. If mode is "demo", say the figures are made up.`;
+Add a chart only when the question compares things: "chart": {"title": "...", "unit": "%", "bars": [{"label": "...", "value": 1.23}]} with at most 10 bars. Use unit "$" for dollar values. Every value must be copied from DATA, never worked out or guessed.
+Use only DATA for any figure; if it is not there, say so. premiumPct below 0 means the token is cheaper than the share. priceUsd is the token price. sizeUsd is token supply times price (market size). liquidity is money in the token's pools.
+sizeByIssuer and sizeByChain are the market size of tokenized stocks. premiumIndexPct is the volume-weighted average premium across all tokens.
+openingMiss is how far, in percent, an issuer's or chain's tokens typically were from the real opening price in the last hour before the US open (lower is better); observations is how many readings it rests on. weekendProfile is each issuer's average premium to Friday's close through the weekend.
+Do not tell anyone to buy, sell or hold. Issuers differ in legal rights, so cheapest is not automatically equivalent. Premiums outside Solana assume one token equals one share. If mode is "demo", say the figures are made up.`;
 
-export function context({ mode, marketOpen, asOf, tokens }, efficiency) {
+const round = (n, d = 0) => (Number.isFinite(n) ? +n.toFixed(d) : null);
+const asTokens = (list) => list.map((t) => ({
+  symbol: t.symbol, stock: t.underlying, company: t.company, issuer: t.issuer, chain: t.chainName ?? 'Solana', sector: t.sector,
+  priceUsd: round(t.price, 4), premiumPct: t.premium ? round(t.premium.pct, 2) : null, volume24h: round(t.volume), liquidity: round(t.liquidity),
+  sizeUsd: round(t.size), ...(t.premium?.suspect && { suspect: true })
+}));
+
+/** Top tokens by volume, plus every token for any stock the question names, so "price of AAPL" is always answerable. */
+export function context({ mode, marketOpen, asOf, tokens }, efficiency, question = '') {
+  const q = ` ${question.toLowerCase().replace(/[^a-z0-9 ]/g, ' ')} `;
+  const named = tokens.filter((t) => [t.underlying, t.symbol, t.company].some((v) => v && v.length > 1 && q.includes(` ${v.toLowerCase().replace(/[^a-z0-9 ]/g, '')} `)));
+  const top = tokens.filter((t) => t.premium).sort((a, b) => b.volume - a.volume).slice(0, 60);
+  const list = [...new Map([...named.slice(0, 40), ...top].map((t) => [t.mint, t])).values()];
+  const miss = (rows) => rows?.filter((i) => i.enough).map((i) => ({ name: i.issuer, openingMissPct: round(i.median, 3), observations: i.n }));
+  const done = efficiency?.status === 'done';
+  const idx = premiumIndex(tokens);
   return JSON.stringify({
     mode, marketOpen, asOf: new Date(asOf).toISOString(),
-    openingMiss: efficiency?.status === 'done' ? efficiency.issuers.filter((i) => i.enough).map((i) => ({ issuer: i.issuer, openingMissPct: +i.median.toFixed(3), observations: i.n })) : undefined,
-    tokens: tokens.filter((t) => t.premium).sort((a, b) => b.volume - a.volume).slice(0, 80).map((t) => ({
-      symbol: t.symbol, stock: t.underlying, issuer: t.issuer, sector: t.sector,
-      premiumPct: +t.premium.pct.toFixed(2), volume24h: Math.round(t.volume), liquidity: Math.round(t.liquidity),
-      ...(t.premium.suspect && { suspect: true })
-    }))
+    premiumIndexPct: round(idx.pct, 3), tokensInIndex: idx.tokens,
+    sizeByIssuer: sizeBy(tokens, 'issuer').slice(0, 12).map((r) => ({ name: r.name, usd: round(r.usd) })),
+    sizeByChain: sizeBy(tokens, 'chainName').map((r) => ({ name: r.name, usd: round(r.usd) })),
+    openingMissByIssuer: done ? miss(efficiency.issuers) : undefined,
+    openingMissByChain: done ? miss(efficiency.chains) : undefined,
+    weekendProfile: done ? efficiency.weekend?.map((w) => ({ issuer: w.issuer, premiumPctAtHoursAfterFridayClose: Object.fromEntries(w.points.filter((_, i) => i % 5 === 0).map(([h, v]) => [h, round(v, 2)])) })) : undefined,
+    tokens: asTokens(list)
   });
 }
 
@@ -27,7 +45,7 @@ export async function ask(env, market, question, efficiency, now = Date.now()) {
   day = day.filter((t) => now - t < 86400e3);
   if (minute.length >= LIMIT.perMinute || day.length >= LIMIT.perDay) throw new Error('Too many questions just now. Try again later.');
   minute.push(now); day.push(now);
-  const prompt = `DATA:\n${context(market, efficiency)}\n\nQUESTION: ${question}`;
+  const prompt = `DATA:\n${context(market, efficiency, question)}\n\nQUESTION: ${question}`;
   return parseAnswer(await (env.GEMINI_API_KEY ? askGemini(env, prompt) : askClaude(env, prompt)));
 }
 

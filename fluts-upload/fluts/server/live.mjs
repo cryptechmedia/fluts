@@ -1,6 +1,7 @@
 import { getJson, throttle, cache } from './http.mjs';
 import { mintInfo, premium, hasMarket, isUsMarketOpen } from './math.mjs';
 import { sectorOf } from './sectors.mjs';
+import { CHAINS, chainOfPlatform, chainById, tokenKey } from './chains.mjs';
 
 export const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const TOKEN_PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];
@@ -57,19 +58,24 @@ export function createLive(env, gaps = {}) {
     }));
     if (missing && missing > wanted.length / 2) throw failure;
     const tokens = [];
+    const otherPlatforms = new Map();
     for (const row of wanted) {
       const d = details.get(row.id);
       for (const t of d?.tokens ?? []) {
-        const mint = t.platforms?.solana;
-        if (!mint) continue;
-        tokens.push({
-          id: t.id, mint, symbol: t.symbol.toUpperCase(), name: t.name,
-          underlying: d.symbol.toUpperCase(), company: d.name, assetType: d.asset_type,
-          issuer: t.issuer_details?.name ?? 'Unknown'
-        });
+        for (const [platform, address] of Object.entries(t.platforms ?? {})) {
+          const chain = chainOfPlatform.get(platform);
+          if (!address) continue;
+          if (!chain) { otherPlatforms.set(platform, (otherPlatforms.get(platform) ?? 0) + 1); continue; }
+          tokens.push({
+            id: t.id, mint: tokenKey(chain.id, address), address, chain: chain.id, chainName: chain.name,
+            symbol: t.symbol.toUpperCase(), name: t.name,
+            underlying: d.symbol.toUpperCase(), company: d.name, assetType: d.asset_type,
+            issuer: t.issuer_details?.name ?? 'Unknown'
+          });
+        }
       }
     }
-    known = { at: Date.now(), tokens, missing };
+    known = { at: Date.now(), tokens, missing, otherPlatforms: [...otherPlatforms].sort((a, b) => b[1] - a[1]).map(([p, n]) => `${p} (${n})`) };
     return tokens;
   }
 
@@ -113,14 +119,25 @@ export function createLive(env, gaps = {}) {
 
   async function loadMarket() {
     const base = await universe();
-    if (!base.length) throw new Error('CoinGecko returned no Solana tokenized stocks');
+    if (!base.some((t) => t.chain === 'solana')) throw new Error('CoinGecko returned no Solana tokenized stocks');
     const warnings = [];
 
+    // Solana must load. Every other chain is optional: if one fails, the rest still show.
     const onchain = new Map();
-    for (const group of chunks(base.map((t) => t.mint), 30)) {
-      const res = await gecko(`/onchain/networks/solana/tokens/multi/${group.join(',')}`);
-      for (const d of res.data ?? []) onchain.set(d.attributes.address, d.attributes);
+    for (const chain of CHAINS) {
+      const here = base.filter((t) => t.chain === chain.id);
+      if (!here.length) continue;
+      try {
+        for (const group of chunks([...new Set(here.map((t) => t.address))], 30)) {
+          const res = await gecko(`/onchain/networks/${chain.network}/tokens/multi/${group.join(',')}`);
+          for (const d of res.data ?? []) onchain.set(tokenKey(chain.id, d.attributes.address), d.attributes);
+        }
+      } catch (e) {
+        if (chain.id === 'solana') throw e;
+        warnings.push(`${chain.name} prices could not be loaded (${e.message}), so it is missing for now.`);
+      }
     }
+    if (known.otherPlatforms?.length) console.log(`Chains not tracked: ${known.otherPlatforms.join(', ')}`);
     const coins = new Map();
     for (const group of chunks(base.map((t) => t.id), 250)) {
       const res = await gecko(`/coins/markets?vs_currency=usd&per_page=250&ids=${group.map(encodeURIComponent).join(',')}`);
@@ -128,7 +145,7 @@ export function createLive(env, gaps = {}) {
     }
 
     let mintMap = new Map();
-    try { mintMap = await mints(base.map((t) => t.mint)); }
+    try { mintMap = await mints(base.filter((t) => t.chain === 'solana').map((t) => t.mint)); }
     catch (e) { warnings.push(`Share multipliers unavailable, premiums hidden (${e.message})`); }
 
     // Only tokens that really trade on Solana need a share price.
@@ -136,6 +153,7 @@ export function createLive(env, gaps = {}) {
     const tickers = [...new Set(base.filter(live).map((t) => t.underlying))];
     await references(tickers);
     const failed = tickers.filter((t) => refs.get(t)?.failed && !refs.get(t).price).length;
+    // One or two tickers with no quote (a pre-IPO name like SPACEX) is normal. Only speak up when many fail.
     if (failed >= 5) {
       const names = tickers.filter((t) => refs.get(t)?.failed && !refs.get(t).price);
       warnings.push(`No share price for ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}. Finnhub had no quote for ${failed === 1 ? 'it' : 'them'} (an unsupported ticker, or its free limit was reached), so ${failed === 1 ? 'it shows' : 'they show'} no premium.`);
@@ -150,11 +168,13 @@ export function createLive(env, gaps = {}) {
       const row = {
         ...t,
         price: solanaPrice ?? coins.get(t.id)?.current_price ?? null,
-        priceSource: solanaPrice ? 'Solana pools (CoinGecko onchain)' : 'CoinGecko aggregate, all venues',
+        priceSource: solanaPrice ? `${t.chainName} pools (CoinGecko onchain)` : 'CoinGecko aggregate, all venues',
         volume: Number(o?.volume_usd?.h24) || 0,
         liquidity: Number(o?.total_reserve_in_usd) || 0,
-        multiplier: m?.multiplier ?? null,
-        decimals: m?.decimals ?? null,
+        // Outside Solana there is no scaled-amount setting to read, so one token counts as one share.
+        multiplier: t.chain === 'solana' ? m?.multiplier ?? null : 1,
+        decimals: t.chain === 'solana' ? m?.decimals ?? null : Number(o?.decimals) || 18,
+        size: Number(o?.fdv_usd) || null,
         idle,
         ref: ref?.price ?? null,
         refAsOf: ref?.asOf ?? null,
@@ -162,13 +182,17 @@ export function createLive(env, gaps = {}) {
       };
       // No multiplier means no trustworthy premium.
       // A price with no real trading behind it is not one anybody can get.
-      return { ...row, premium: m && !idle ? premium(row) : null };
+      return { ...row, premium: (m || t.chain !== 'solana') && !idle ? premium(row) : null };
     });
     return {
       mode: 'live', tokens, warnings,
       pending: tickers.filter((t) => !refs.has(t)).length,
       coverage: {
         stocks: new Set(base.map((t) => t.underlying)).size, tokens: base.length, idle: tokens.filter((t) => t.idle).length,
+        otherChains: known.otherPlatforms ?? [],
+        byChain: Object.fromEntries(CHAINS.map((c) => [c.name, {
+          listed: tokens.filter((t) => t.chain === c.id).length, trading: tokens.filter((t) => t.chain === c.id && !t.idle).length
+        }]).filter(([, v]) => v.listed)),
         byIssuer: Object.fromEntries([...new Set(tokens.map((t) => t.issuer))].map((n) => [n, {
           listed: tokens.filter((t) => t.issuer === n).length, trading: tokens.filter((t) => t.issuer === n && !t.idle).length
         }]))
@@ -201,12 +225,13 @@ export function createLive(env, gaps = {}) {
   const tdQ = throttle(gaps.shares ?? 7600);
 
   /** Solana candles for one token from CoinGecko onchain (Analyst plan and up), newest pages first. */
-  const ohlcv = (mint, aggregate, days, pages) => memo(`ohlcv:${aggregate}:${mint}`, 6 * HOUR, async () => {
+  const ohlcv = (token, aggregate, days, pages) => memo(`ohlcv:${aggregate}:${token.mint}`, 6 * HOUR, async () => {
+    const network = chainById.get(token.chain ?? 'solana').network;
     const since = Date.now() / 1000 - (days + 5) * 86400;
     const out = [];
     let before = Math.floor(Date.now() / 1000);
     for (let page = 0; page < pages && before > since; page++) {
-      const res = await gecko(`/onchain/networks/solana/tokens/${mint}/ohlcv/hour?aggregate=${aggregate}&limit=1000&currency=usd&before_timestamp=${before}`);
+      const res = await gecko(`/onchain/networks/${network}/tokens/${token.address ?? token.mint}/ohlcv/hour?aggregate=${aggregate}&limit=1000&currency=usd&before_timestamp=${before}`);
       const list = res.data?.attributes?.ohlcv_list ?? [];
       if (!list.length) break;
       out.push(...list);
@@ -216,8 +241,8 @@ export function createLive(env, gaps = {}) {
     }
     return out.filter((c) => c[0] >= since);
   });
-  const candles = (mint) => ohlcv(mint, 4, 365, 3); // 4-hour candles, one year
-  const hourly = (mint) => ohlcv(mint, 1, 95, 3);   // 1-hour candles, about three months
+  const candles = (token) => ohlcv(token, 4, 365, 3); // 4-hour candles, one year
+  const hourly = (token) => ohlcv(token, 1, 95, 3);   // 1-hour candles, about three months
 
   /** Daily share closes. CoinGecko has none, so this needs a free Twelve Data key. */
   const shareHistory = (ticker) => env.TWELVEDATA_API_KEY ? memo(`td:${ticker}`, 6 * HOUR, () => tdQ(async () => {
