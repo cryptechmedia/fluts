@@ -16,6 +16,6 @@ export async function subscribe(env, email, fetcher = fetch) {
   if (res.ok) return { stored: true };
   const text = await res.text().catch(() => '');
   if ((res.status === 400 || res.status === 409) && /already|exist/i.test(text)) return { stored: true }; // already on the list
-  console.error(`Buttondown refused a sign-up: HTTP ${res.status}`);
+  console.error(`Buttondown refused a sign-up: HTTP ${res.status} ${text.slice(0, 300).replace(/\s+/g, ' ')}`);
   throw Object.assign(new Error(res.status === 401 || res.status === 403 ? 'Sign-up is not set up correctly yet.' : 'Could not save your email. Try again later.'), { status: 502 });
 }
