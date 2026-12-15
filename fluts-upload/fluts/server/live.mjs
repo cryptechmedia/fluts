@@ -153,6 +153,10 @@ export function createLive(env, gaps = {}) {
     const tickers = [...new Set(base.filter(live).map((t) => t.underlying))];
     await references(tickers);
     const failed = tickers.filter((t) => refs.get(t)?.failed && !refs.get(t).price).length;
+    // A stock with a large share multiplier on Solana (say 8 shares per token) usually has the same on other chains.
+    // sharesPerToken then picks the multiplier only when the token price really matches it, so a wrong price stays flagged.
+    const bigMultiplier = new Map();
+    for (const t of base) { const m = mintMap.get(t.mint)?.multiplier; if (t.chain === 'solana' && m > 1.05) bigMultiplier.set(t.underlying, m); }
     const priced = base.map((t) => {
       const o = onchain.get(t.mint);
       const solanaPrice = Number(o?.price_usd) || null;
@@ -165,8 +169,8 @@ export function createLive(env, gaps = {}) {
         priceSource: solanaPrice ? `${t.chainName} pools (CoinGecko onchain)` : 'CoinGecko aggregate, all venues',
         volume: Number(o?.volume_usd?.h24) || 0,
         liquidity: Number(o?.total_reserve_in_usd) || 0,
-        // Outside Solana there is no scaled-amount setting to read, so one token counts as one share.
-        multiplier: t.chain === 'solana' ? m?.multiplier ?? null : 1,
+        // Outside Solana there is no scaled-amount setting to read, so one token counts as one share unless its price matches Solana's multiplier.
+        multiplier: t.chain === 'solana' ? m?.multiplier ?? null : bigMultiplier.get(t.underlying) ?? 1,
         decimals: t.chain === 'solana' ? m?.decimals ?? null : Number(o?.decimals) || 18,
         idle,
         ref: ref?.price ?? null,
