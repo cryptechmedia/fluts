@@ -171,7 +171,7 @@ function History({ underlying }) {
         subtitle={`${lines.length} ${lines.length === 1 ? 'issuer' : 'issuers'}, ${when(Math.min(...dates))} to ${when(Math.max(...dates))}`}
         series={lines.map((s, i) => ({ name: `${s.symbol} (${s.issuer})`, color: SERIES_COLORS[i % SERIES_COLORS.length], points: s.shown }))}
         unit={premium ? '%' : ''} zeroLine={premium}
-        footer={`${readings} readings, one per day${premium ? ' at the 4pm New York close' : ' (4-hour candles)'}. Token prices: CoinGecko onchain (Solana).${premium ? ' Share closes: Twelve Data.' : ''} Today’s shares-per-token figure is applied to every day.`} />}
+        footer={`${readings} readings, one per day${premium ? ' at the 4pm New York close' : ' (4-hour candles)'}. Token prices: CoinGecko onchain.${premium ? ' Share closes: Twelve Data.' : ''} Today’s shares-per-token figure is applied to every day.`} />}
       {lines.filter((s) => s.standing).map((s) => (
         <p className="verdict" key={s.mint}><b>{s.symbol}</b> ({s.issuer}): today {pct(s.today)}, cheaper than on <b>{s.standing.cheaperThanPct}%</b> of the past {s.standing.days} trading days. Most days fell between {pct(s.standing.low)} and {pct(s.standing.high)}.</p>
       ))}
@@ -398,7 +398,6 @@ function Market({ tokens, asOf, coverage, demo }) {
         subtitle="Where tokenized stocks are actually traded today."
         footer={FOOT(asOf, `${volume.length} chains. CoinGecko onchain.${suffix}`)} />}
       </div>
-      {coverage?.otherChains?.length > 0 && <p className="muted small">Also listed by CoinGecko on chains Fluts does not read yet: {coverage.otherChains.slice(0, 6).join(', ')}.</p>}
     </>
   );
 }
@@ -646,6 +645,7 @@ function App() {
             ))}</tbody>
           </table></div>
           <p className="muted small">Market size is CoinGecko’s circulating market cap, split by pool liquidity where a token trades on several chains. Price is the token’s, not the share’s.</p>
+          {data.tokens.some((t) => t.underlying === ticker && t.premium?.suspect) && <p className="muted small">⚠ Striped means the token price is over 15% from the share price. This is usually a share-ratio or data mismatch, not a real discount, so it is left uncoloured and out of the averages.</p>}
         </section>
         <Calculator underlying={ticker} underlyings={underlyings} onPick={openStock} marketOpen={data.marketOpen} demo={demo} />
         <History underlying={ticker} />
