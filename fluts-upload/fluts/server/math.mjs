@@ -22,8 +22,10 @@ export function sharesPerToken({ price, ref, multiplier = 1, issuer = '' }) {
 }
 
 export const MIN_ACTIVITY_USD = 1000;
+// A pool with a few thousand dollars and no trades quotes a stale price nobody can get, so liquidity alone needs more.
+export const MIN_LIQUIDITY_USD = 10000;
 export const hasMarket = (price, volume, liquidity) =>
-  price > 0 && (volume >= MIN_ACTIVITY_USD || liquidity >= MIN_ACTIVITY_USD);
+  price > 0 && (volume >= MIN_ACTIVITY_USD || liquidity >= MIN_LIQUIDITY_USD);
 
 export function premium(token) {
   if (!(token.price > 0) || !(token.ref > 0)) return null;
